@@ -34,15 +34,25 @@ class AnalyticsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val initialAccountId: Long = savedStateHandle.get<Long>("accountId") ?: -1L
+    private val initialAccountIdsArg: String = savedStateHandle.get<String>("accountIds") ?: ""
+    private val initialPage: Int = savedStateHandle.get<Int>("initialPage") ?: 0
 
-    private val _timeFilter = MutableStateFlow<TimeFilter>(TimeFilter.LAST_30_DAYS)
+    private val _timeFilter = MutableStateFlow<TimeFilter>(
+        if (initialPage == 2) TimeFilter.LAST_30_DAYS else TimeFilter.LAST_7_DAYS
+    )
     val timeFilter: StateFlow<TimeFilter> = _timeFilter.asStateFlow()
 
     private val _customDateRange = MutableStateFlow<Pair<Long, Long>?>(null)
     val customDateRange: StateFlow<Pair<Long, Long>?> = _customDateRange.asStateFlow()
 
     private val _selectedAccountIds = MutableStateFlow<Set<Long>>(
-        if (initialAccountId == -1L) emptySet() else setOf(initialAccountId)
+        when {
+            initialAccountIdsArg.isNotBlank() && initialAccountIdsArg != "all" -> {
+                initialAccountIdsArg.split(",").mapNotNull { it.trim().toLongOrNull() }.filter { it > 0 }.toSet()
+            }
+            initialAccountId != -1L -> setOf(initialAccountId)
+            else -> emptySet()
+        }
     )
     val selectedAccountIds: StateFlow<Set<Long>> = _selectedAccountIds.asStateFlow()
 
@@ -74,8 +84,8 @@ class AnalyticsViewModel @Inject constructor(
     val balanceTrend: StateFlow<List<Pair<Long, Double>>> = combine(_selectedAccountIds, _timeFilter, _customDateRange) { ids, filter, range ->
         Triple(ids, filter, range)
     }.flatMapLatest { (ids, filter, range) ->
-        val since = if (filter == TimeFilter.CUSTOM) range?.first ?: filter.getStartTime() else filter.getStartTime()
-        val until = if (filter == TimeFilter.CUSTOM) range?.second ?: System.currentTimeMillis() else System.currentTimeMillis()
+        val since = if (filter == TimeFilter.CUSTOM) range?.first ?: 0L else filter.getStartTime()
+        val until = if (filter == TimeFilter.CUSTOM) range?.second ?: Long.MAX_VALUE else Long.MAX_VALUE
         repository.getBalanceTrendFlow(ids.toList(), since, until)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -105,9 +115,12 @@ class AnalyticsViewModel @Inject constructor(
     val subcategorySpending: StateFlow<List<CategorySum>> = combine(allExpenseTransactions, _selectedCategory) { transactions, mainCategory ->
         if (mainCategory == null) emptyList()
         else {
-            transactions.filter { DataUtils.findMainCategory(it.category) == mainCategory }
+            transactions.filter {
+                val resolvedMain = it.parentCategory?.takeIf { p -> p.isNotBlank() } ?: DataUtils.findMainCategory(it.category)
+                resolvedMain == mainCategory
+            }
                 .groupBy { it.category }
-                .map { (sub, list) -> CategorySum(sub, list.sumOf { it.amount }) }
+                .map { (sub, list) -> CategorySum(sub, list.sumOf { it.amount }, mainCategory) }
                 .sortedByDescending { it.total }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -146,7 +159,7 @@ class AnalyticsViewModel @Inject constructor(
             transactions.sortedByDescending { it.amount }
         } else {
             transactions.filter { trans ->
-                val main = DataUtils.findMainCategory(trans.category)
+                val main = trans.parentCategory?.takeIf { it.isNotBlank() } ?: DataUtils.findMainCategory(trans.category)
                 if (isBreakdown && subcategory != null) {
                     main == category && trans.category.equals(subcategory, ignoreCase = true)
                 } else {
@@ -173,8 +186,9 @@ class AnalyticsViewModel @Inject constructor(
             groups.getOrPut(key) { mutableListOf() }.add(trans)
         }
         return groups.map { (title, list) ->
-            val totalExp = list.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
-            val totalInc = list.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+            val nonTransfer = list.filter { it.category != "Transfer" && it.transferGroupId == null }
+            val totalExp = nonTransfer.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+            val totalInc = nonTransfer.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
             TransactionGroup(title, totalExp, totalInc - totalExp, list)
         }
     }
@@ -188,16 +202,29 @@ class AnalyticsViewModel @Inject constructor(
     }
 
     private fun getWeekRangeKey(cal: Calendar): String {
-        val now = Calendar.getInstance()
-        val startOfThisWeek = now.apply { 
+        val startOfThisWeek = Calendar.getInstance().apply {
             set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
             set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
-        return if (cal.timeInMillis >= startOfThisWeek) "THIS WEEK" else "LAST WEEK"
+        val startOfLastWeek = Calendar.getInstance().apply {
+            timeInMillis = startOfThisWeek
+            add(Calendar.WEEK_OF_YEAR, -1)
+        }.timeInMillis
+        return when {
+            cal.timeInMillis >= startOfThisWeek -> "THIS WEEK"
+            cal.timeInMillis >= startOfLastWeek -> "LAST WEEK"
+            else -> "2 WEEKS AGO"
+        }
     }
 
     private fun getWeekNumberKey(cal: Calendar): String {
-        return "WEEK ${cal.get(Calendar.WEEK_OF_YEAR)}"
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val calYear = cal.get(Calendar.YEAR)
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return if (calYear == currentYear) "WEEK $week" else "WEEK $week, $calYear"
     }
 
     private fun getMonthKey(cal: Calendar): String {
@@ -263,9 +290,19 @@ class AnalyticsViewModel @Inject constructor(
         }
     }
 
-    fun updateTransactionCategory(transaction: Transaction, newCategory: String) {
+    fun updateTransactionCategory(
+        transaction: Transaction,
+        newCategory: String,
+        parentCategory: String? = null
+    ) {
         viewModelScope.launch {
-            repository.insertTransaction(transaction.copy(category = newCategory, updatedAt = System.currentTimeMillis()))
+            repository.insertTransaction(
+                transaction.copy(
+                    category = newCategory,
+                    parentCategory = parentCategory ?: DataUtils.findMainCategory(newCategory),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
         }
     }
 }

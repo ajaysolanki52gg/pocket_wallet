@@ -2,8 +2,16 @@ package com.solanki.myapplication.ui.navigation
 
 sealed class Screen(val route: String) {
     object Home : Screen("home")
-    object Analytics : Screen("analytics/{accountId}/{initialPage}") {
-        fun createRoute(accountId: Long = -1L, initialPage: Int = 0) = "analytics/$accountId/$initialPage"
+    object Analytics : Screen("analytics/{accountIds}/{initialPage}") {
+        fun createRoute(accountIds: Set<Long> = emptySet(), initialPage: Int = 0): String {
+            val idsArg = if (accountIds.isEmpty()) "all" else accountIds.joinToString(",")
+            return "analytics/$idsArg/$initialPage"
+        }
+
+        fun createRoute(accountId: Long, initialPage: Int = 0): String {
+            val idsArg = if (accountId == -1L) "all" else accountId.toString()
+            return "analytics/$idsArg/$initialPage"
+        }
     }
     object AddEditAccount : Screen("add_edit_account?accountId={accountId}") {
         fun createRoute(accountId: Long = -1L) = "add_edit_account?accountId=$accountId"

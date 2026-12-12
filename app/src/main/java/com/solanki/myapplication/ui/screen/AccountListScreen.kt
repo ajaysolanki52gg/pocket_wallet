@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.solanki.myapplication.domain.model.AccountWithBalance
+import com.solanki.myapplication.ui.theme.AppThemedBackground
+import com.solanki.myapplication.ui.theme.topBarContainerColor
+import com.solanki.myapplication.ui.theme.topBarContentColor
 import com.solanki.myapplication.ui.viewmodel.HomeViewModel
 import java.util.*
 import sh.calvin.reorderable.ReorderableItem
@@ -60,7 +63,7 @@ fun AccountListScreen(
                 TextButton(onClick = {
                     viewModel.deleteAccount(showDeleteConfirm!!.account)
                     showDeleteConfirm = null
-                }) { Text("Delete", color = Color.Red) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = null }) { Text("Cancel") }
@@ -68,19 +71,31 @@ fun AccountListScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
+    AppThemedBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
             TopAppBar(
                 title = { Text("Manage Accounts", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = topBarContainerColor(),
+                    titleContentColor = topBarContentColor(),
+                    navigationIconContentColor = topBarContentColor()
+                )
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { onNavigateToEditAccount(-1L) }) {
+            FloatingActionButton(
+                onClick = { onNavigateToEditAccount(-1L) },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ) {
                 Icon(Icons.Default.Add, contentDescription = "Add Account")
             }
         }
@@ -94,7 +109,10 @@ fun AccountListScreen(
             itemsIndexed(list, key = { _, item -> item.account.id }) { index, accountWithBalance ->
                 ReorderableItem(reorderableState, key = accountWithBalance.account.id) { isDragging ->
                     val elevation = if (isDragging) 8.dp else 0.dp
-                    Surface(shadowElevation = elevation) {
+                    Surface(
+                        shadowElevation = elevation,
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
                         AccountListItem(
                             accountWithBalance = accountWithBalance,
                             onClick = { onNavigateToEditAccount(accountWithBalance.account.id) },
@@ -103,9 +121,10 @@ fun AccountListScreen(
                         )
                     }
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = Color.LightGray.copy(alpha = 0.5f))
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
+    }
     }
 }
 
@@ -125,19 +144,19 @@ fun AccountListItem(
 
     ListItem(
         modifier = Modifier.clickable { onClick() },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         headlineContent = { Text(account.name, fontWeight = FontWeight.SemiBold) },
-        supportingContent = { 
-            val formattedBalance = String.format(Locale.US, "%.2f", accountWithBalance.balance)
+        supportingContent = {
             Text(
-                text = account.currency + " " + formattedBalance,
-                color = Color.Gray
+                text = formatMoney(accountWithBalance.balance, account.currency),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         },
         leadingContent = {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(color, shape = RoundedCornerShape(8.dp)),
+                    .background(color, shape = RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -150,15 +169,15 @@ fun AccountListItem(
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDeleteClick) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Gray)
+                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = onClick) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit", tint = Color.Gray)
+                    Icon(Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(
                     imageVector = Icons.Default.DragHandle,
                     contentDescription = "Reorder",
-                    tint = Color.LightGray,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = modifier
                 )
             }

@@ -63,12 +63,19 @@ class CategorySpendingViewModel @Inject constructor(
     }.flatMapLatest { pair ->
         val (category, params) = pair
         val (since, until, accountIds) = params
-        val effectiveAccountIds = if (accountIds.isEmpty()) listOf(-1L) else accountIds
-        
+
         if (category == null) {
-            repository.getTransactionsForAnalysisForAccounts(effectiveAccountIds, since, until)
+            if (accountIds.isEmpty()) {
+                repository.getTransactionsForAnalysis(since, until)
+            } else {
+                repository.getTransactionsForAnalysisForAccounts(accountIds, since, until)
+            }
         } else {
-            repository.getTopTransactionsByCategoryForAccounts(effectiveAccountIds, category, since, until)
+            if (accountIds.isEmpty()) {
+                repository.getTopTransactionsByCategory(category, since, until)
+            } else {
+                repository.getTopTransactionsByCategoryForAccounts(accountIds, category, since, until)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 

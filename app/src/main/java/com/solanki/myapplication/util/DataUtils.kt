@@ -43,7 +43,7 @@ object DataUtils {
         // 2. Add points for each transaction within the range
         val transactionsInRange = allTransactions
             .filter { it.date >= startTime && it.date <= until }
-            .sortedBy { it.date }
+            .sortedWith(compareBy<Transaction> { it.date }.thenBy { it.time }.thenBy { it.id })
 
         var currentBalance = balanceAtStart
         transactionsInRange.forEach { transaction ->
@@ -61,15 +61,19 @@ object DataUtils {
         if (effectiveUntil > (result.lastOrNull()?.first ?: 0L)) {
             result.add(effectiveUntil to currentBalance)
         }
-        
-        // Ensure sorted and unique
-        return result.sortedBy { it.first }.distinctBy { it.first }
+
+        // Keep the final balance for any duplicate timestamps, sorted chronologically
+        val deduped = linkedMapOf<Long, Double>()
+        result.sortedBy { it.first }.forEach { (time, bal) ->
+            deduped[time] = bal
+        }
+        return deduped.entries.map { it.key to it.value }
     }
 
     fun groupSubcategoriesToMain(list: List<CategorySum>): List<CategorySum> {
         val grouped = mutableMapOf<String, Double>()
         list.forEach { item ->
-            val mainCategory = findMainCategory(item.category)
+            val mainCategory = item.parentCategory?.takeIf { it.isNotBlank() } ?: findMainCategory(item.category)
             grouped[mainCategory] = (grouped[mainCategory] ?: 0.0) + item.total
         }
         return grouped.map { CategorySum(it.key, it.value) }.sortedByDescending { it.total }

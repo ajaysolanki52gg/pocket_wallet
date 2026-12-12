@@ -81,11 +81,18 @@ class AccountDetailViewModel @Inject constructor(
                 }
             } else {
                 // All Accounts View: Aggregate initial balances + all income - all expense
-                repository.getAllAccounts().collect { accounts ->
+                combine(
+                    repository.getAllAccounts(),
+                    repository.getTotalIncomeForAllAccounts(),
+                    repository.getTotalExpenseForAllAccounts()
+                ) { accounts, income, expense ->
                     val totalInitial = accounts.sumOf { it.initialBalance }
-                    // Fetch global aggregates if needed, or iterate
-                    // For now loading transactions is the priority
-                }
+                    val inc = income ?: 0.0
+                    val exp = expense ?: 0.0
+                    _incomeTotal.value = inc
+                    _expenseTotal.value = exp
+                    _balance.value = totalInitial + inc - exp
+                }.collect()
             }
         }
 
@@ -106,8 +113,13 @@ class AccountDetailViewModel @Inject constructor(
     }
 
     private fun isWithinDays(timestamp: Long, days: Int): Boolean {
-        val calendar = Calendar.getInstance()
-        calendar.add(Calendar.DAY_OF_YEAR, -days)
+        val calendar = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, -days)
+        }
         return timestamp >= calendar.timeInMillis
     }
 

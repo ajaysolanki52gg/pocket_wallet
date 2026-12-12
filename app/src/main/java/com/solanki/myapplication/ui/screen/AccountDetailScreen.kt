@@ -98,12 +98,17 @@ fun AccountDetailScreen(
                 .padding(padding)
         ) {
             account?.let { acc ->
+                val accColor = try {
+                    Color(android.graphics.Color.parseColor(acc.color))
+                } catch (e: Exception) {
+                    MaterialTheme.colorScheme.primary
+                }
                 SummarySection(
                     balance = balance,
                     incomeTotal = incomeTotal,
                     expenseTotal = expenseTotal,
-                    currency = acc.currency,
-                    color = Color(android.graphics.Color.parseColor(acc.color))
+                    currency = normalizeCurrencySymbol(acc.currency),
+                    color = accColor
                 )
             }
 
@@ -296,9 +301,20 @@ fun exportToCsv(context: Context, transactions: List<Transaction>) {
     
     try {
         FileWriter(file).use { writer ->
-            writer.append("ID,Type,Amount,Category,Title,Notes,Date\n")
+            val sdf = SimpleDateFormat("yyyy-MM-dd,HH:mm:ss", Locale.getDefault())
+            writer.append("ID,Type,Amount,Category,Title,Notes,Date,Time\n")
             transactions.forEach { trans ->
-                writer.append("${trans.id},${trans.type},${trans.amount},${trans.category},${trans.title},${trans.notes},${trans.date}\n")
+                val (date, time) = sdf.format(Date(trans.date)).split(',')
+                writer.append(
+                    "${trans.id}," +
+                    "\"${trans.type}\"," +
+                    "${trans.amount}," +
+                    "\"${trans.category.replace("\"", "\"\"")}\"," +
+                    "\"${trans.title.replace("\"", "\"\"")}\"," +
+                    "\"${trans.notes.replace("\"", "\"\"")}\"," +
+                    "\"$date\"," +
+                    "\"$time\"\n"
+                )
             }
         }
         

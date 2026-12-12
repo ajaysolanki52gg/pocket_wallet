@@ -22,24 +22,29 @@ interface PocketLedgerRepository {
     suspend fun updateTransaction(transaction: Transaction)
     suspend fun archiveTransaction(id: Long)
     suspend fun deleteTransaction(transaction: Transaction)
+    suspend fun getTransactionsByTransferGroup(groupId: String): List<Transaction>
+    suspend fun saveTransferGroup(oldGroupId: String?, transactions: List<Transaction>)
+    suspend fun getTransactionsSnapshot(accountIds: List<Long>): List<Transaction>
 
     fun getTotalIncomeForAccount(accountId: Long): Flow<Double?>
     fun getTotalExpenseForAccount(accountId: Long): Flow<Double?>
+    fun getTotalIncomeForAllAccounts(): Flow<Double?>
+    fun getTotalExpenseForAllAccounts(): Flow<Double?>
     
-    fun getSpendingByCategory(since: Long = 0L, until: Long = 0L): Flow<List<CategorySum>>
-    fun getSpendingByCategoryForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = 0L): Flow<List<CategorySum>>
+    fun getSpendingByCategory(since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<CategorySum>>
+    fun getSpendingByCategoryForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<CategorySum>>
     
-    fun getAllTransactions(since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
-    fun getAllTransactionsForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
+    fun getAllTransactions(since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
+    fun getAllTransactionsForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
 
-    fun getTransactionsForAnalysis(since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
-    fun getTransactionsForAnalysisForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
+    fun getTransactionsForAnalysis(since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
+    fun getTransactionsForAnalysisForAccounts(accountIds: List<Long>, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
     
-    fun getTopTransactionsByCategory(category: String, since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
-    fun getTopTransactionsByCategoryForAccounts(accountIds: List<Long>, category: String, since: Long = 0L, until: Long = 0L): Flow<List<Transaction>>
+    fun getTopTransactionsByCategory(category: String, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
+    fun getTopTransactionsByCategoryForAccounts(accountIds: List<Long>, category: String, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<Transaction>>
     
     // Helper for multi-account or single account cases
-    fun getSpendingByCategoryForAccount(accountId: Long, since: Long = 0L, until: Long = 0L): Flow<List<CategorySum>>
+    fun getSpendingByCategoryForAccount(accountId: Long, since: Long = 0L, until: Long = Long.MAX_VALUE): Flow<List<CategorySum>>
 
     // Unified Data Methods
     fun getBalanceTrendFlow(accountIds: List<Long>, since: Long, until: Long): Flow<List<Pair<Long, Double>>>
@@ -53,6 +58,7 @@ interface PocketLedgerRepository {
 
     // Template operations
     fun getAllTemplates(): Flow<List<Template>>
+    suspend fun getTemplateById(templateId: Long): Template?
     suspend fun insertTemplate(template: Template)
     suspend fun updateTemplate(template: Template)
     suspend fun deleteTemplate(template: Template)

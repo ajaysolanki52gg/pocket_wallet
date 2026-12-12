@@ -9,10 +9,12 @@ import com.solanki.myapplication.data.model.Account
 import com.solanki.myapplication.data.model.Template
 import com.solanki.myapplication.data.model.TransactionType
 import com.solanki.myapplication.domain.repository.PocketLedgerRepository
+import com.solanki.myapplication.util.DataUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import javax.inject.Inject
 
 @HiltViewModel
@@ -35,6 +37,9 @@ class AddEditTemplateViewModel @Inject constructor(
     private val _category = mutableStateOf("Food")
     val category: State<String> = _category
 
+    private val _parentCategory = mutableStateOf<String?>("Food")
+    val parentCategory: State<String?> = _parentCategory
+
     private val _note = mutableStateOf("")
     val note: State<String> = _note
 
@@ -47,23 +52,45 @@ class AddEditTemplateViewModel @Inject constructor(
     private val _eventFlow = MutableSharedFlow<UiEvent>()
     val eventFlow = _eventFlow.asSharedFlow()
 
+    private var loadedTemplate: Template? = null
+    private var hasInitialized = false
+
     init {
         viewModelScope.launch {
             repository.getAllAccounts().collect { accounts ->
                 _allAccounts.value = accounts
-                
-                if (templateId != -1L && _name.value.isEmpty()) {
-                    // Logic for editing template if needed in future
-                    // For now we'll just handle creation
+
+                if (!hasInitialized) {
+                    hasInitialized = true
+                    if (templateId != -1L) {
+                        repository.getTemplateById(templateId)?.let { tmpl ->
+                            loadedTemplate = tmpl
+                            _name.value = tmpl.name
+                            _type.value = if (tmpl.type == TransactionType.TRANSFER) TransactionType.EXPENSE else tmpl.type
+                            _amount.value = tmpl.amount?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() } ?: ""
+                            _category.value = tmpl.category ?: "Food"
+                            _parentCategory.value = tmpl.parentCategory ?: tmpl.category?.let { DataUtils.findMainCategory(it) }
+                            _note.value = tmpl.note ?: ""
+                            _selectedAccount.value = tmpl.accountId?.let { id -> accounts.find { it.id == id } }
+                        }
+                    }
                 }
             }
         }
     }
 
     fun onNameChange(name: String) { _name.value = name }
-    fun onAmountChange(amount: String) { _amount.value = amount }
+    fun onAmountChange(amount: String) {
+        val filtered = amount.filter { it.isDigit() || it == '.' }
+        if (filtered.count { it == '.' } <= 1) {
+            _amount.value = filtered
+        }
+    }
     fun onTypeChange(type: TransactionType) { _type.value = type }
-    fun onCategoryChange(category: String) { _category.value = category }
+    fun onCategoryChange(category: String, mainCategory: String? = null) {
+        _category.value = category
+        _parentCategory.value = mainCategory ?: DataUtils.findMainCategory(category)
+    }
     fun onNoteChange(note: String) { _note.value = note }
     fun onAccountChange(account: Account) { _selectedAccount.value = account }
 
@@ -72,17 +99,32 @@ class AddEditTemplateViewModel @Inject constructor(
             viewModelScope.launch { _eventFlow.emit(UiEvent.ShowSnackbar("Template name is required")) }
             return
         }
-        
+
+        val amountValue = if (_amount.value.isBlank()) null else {
+            _amount.value.toDoubleOrNull() ?: run {
+                viewModelScope.launch { _eventFlow.emit(UiEvent.ShowSnackbar("Invalid amount")) }
+                return
+            }
+        }
+
         viewModelScope.launch {
+            val existing = loadedTemplate
             val template = Template(
-                name = _name.value,
+                id = existing?.id ?: 0,
+                name = _name.value.trim(),
                 type = _type.value,
-                amount = _amount.value.toDoubleOrNull(),
+                amount = amountValue,
                 category = _category.value,
                 note = _note.value,
-                accountId = _selectedAccount.value?.id
+                accountId = _selectedAccount.value?.id,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                parentCategory = _parentCategory.value ?: DataUtils.findMainCategory(_category.value)
             )
-            repository.insertTemplate(template)
+            if (existing != null) {
+                repository.updateTemplate(template)
+            } else {
+                repository.insertTemplate(template)
+            }
             _eventFlow.emit(UiEvent.SaveComplete)
         }
     }

@@ -31,7 +31,9 @@ data class Transaction(
     val time: Long, // timestamp for time
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+    val transferGroupId: String? = null,
+    val parentCategory: String? = null
 )
 
 enum class TransactionType {

@@ -2,11 +2,13 @@ package com.solanki.myapplication.ui.screen
 
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +44,11 @@ import com.github.mikephil.charting.listener.OnChartValueSelectedListener
 import com.solanki.myapplication.data.model.CategorySum
 import com.solanki.myapplication.data.model.Transaction
 import com.solanki.myapplication.domain.model.AccountWithBalance
+import com.solanki.myapplication.ui.theme.AppThemedBackground
+import com.solanki.myapplication.ui.theme.themedCardBorder
+import com.solanki.myapplication.ui.theme.themedCardColors
+import com.solanki.myapplication.ui.theme.topBarContainerColor
+import com.solanki.myapplication.ui.theme.topBarContentColor
 import com.solanki.myapplication.ui.viewmodel.HomeViewModel
 import com.solanki.myapplication.util.DataUtils
 import kotlinx.coroutines.Dispatchers
@@ -50,19 +57,18 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.system.exitProcess
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onNavigateToAccountDetail: (Long) -> Unit,
+    onNavigateToAccountDetail: (Set<Long>) -> Unit,
     onNavigateToAddAccount: () -> Unit,
     onNavigateToAccountList: () -> Unit,
     onNavigateToAddTransaction: (Long, Long) -> Unit,
-    onNavigateToCategorySpending: (Long) -> Unit,
-    onNavigateToAnalytics: (Long, Int) -> Unit,
+    onNavigateToCategorySpending: (Set<Long>) -> Unit,
+    onNavigateToAnalytics: (Set<Long>, Int) -> Unit,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val accounts by viewModel.accountsWithBalance.collectAsState()
@@ -71,49 +77,68 @@ fun HomeScreen(
     val selectedAccountIds by viewModel.selectedAccountIds.collectAsState()
     val balanceTrend by viewModel.balanceTrend.collectAsState()
     val isDarkMode by viewModel.isDarkMode.collectAsState()
+    val themeStyle by viewModel.themeStyle.collectAsState()
+    val isAutoThemeShuffle by viewModel.isAutoThemeShuffle.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showMenu by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
     var accountToDelete by remember { mutableStateOf<AccountWithBalance?>(null) }
     var showCategoryPickerForTransaction by remember { mutableStateOf<Transaction?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
 
+    val effectiveAccounts = remember(accounts, selectedAccountIds) {
+        if (selectedAccountIds.isEmpty()) accounts
+        else accounts.filter { it.account.id in selectedAccountIds }
+    }
+    val currencySymbol = remember(effectiveAccounts) {
+        val distinct = effectiveAccounts.map { normalizeCurrencySymbol(it.account.currency) }.distinct()
+        if (distinct.size == 1) distinct.first() else "₹"
+    }
+
     val dbExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        uri?.let { 
+        uri?.let {
             scope.launch {
-                // Checkpointing with FULL merges WAL into the main DB file.
                 viewModel.checkpointDatabase()
                 exportDatabase(context, it)
             }
         }
     }
-    
+
     val dbImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { 
+        uri?.let {
             scope.launch {
-                viewModel.closeDatabase()
-                val success = importDatabase(context, it)
-                if (success) {
-                    restartApp(context)
+                val stagedFile = stageAndValidateDatabase(context, it)
+                if (stagedFile != null) {
+                    viewModel.closeDatabase()
+                    val success = replaceDatabaseFromStaged(context, stagedFile)
+                    if (success) {
+                        restartApp(context)
+                    }
                 }
             }
         }
     }
 
     val csvExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        uri?.let { scope.launch { exportTransactionsToCsv(context, it, transactions, accounts.map { it.account }) } }
+        uri?.let {
+            scope.launch {
+                val allSelectedTransactions = viewModel.getTransactionsForCsvExport()
+                exportTransactionsToCsv(context, it, allSelectedTransactions, accounts.map { acc -> acc.account })
+            }
+        }
     }
 
     if (accountToDelete != null) {
         AlertDialog(
             onDismissRequest = { accountToDelete = null },
             title = { Text("Delete Account") },
-            text = { Text("Are you sure you want to delete " + accountToDelete?.account?.name + "? All its transactions will be removed.") } ,
+            text = { Text("Are you sure you want to delete ${accountToDelete?.account?.name}? All its transactions will be removed.") },
             confirmButton = {
                 TextButton(onClick = {
                     accountToDelete?.let { viewModel.deleteAccount(it.account) }
                     accountToDelete = null
-                }) { Text("Delete", color = Color.Red) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { accountToDelete = null }) { Text("Cancel") }
@@ -123,74 +148,99 @@ fun HomeScreen(
 
     if (showCategoryPickerForTransaction != null) {
         CategoryPickerDialog(
-            onCategorySelected = { newCategory: String ->
-                viewModel.updateTransactionCategory(showCategoryPickerForTransaction!!, newCategory)
+            onCategorySelected = { newCategory, parentCategory ->
+                viewModel.updateTransactionCategory(showCategoryPickerForTransaction!!, newCategory, parentCategory)
                 showCategoryPickerForTransaction = null
             },
             onDismiss = { showCategoryPickerForTransaction = null }
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Pocket Wallet", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = { viewModel.toggleTheme() }) {
-                        Icon(
-                            imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Toggle Theme"
-                        )
-                    }
-                    IconButton(onClick = { showMenu = !showMenu }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Options")
-                    }
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Export DB") },
-                            onClick = { 
-                                showMenu = false
-                                dbExportLauncher.launch("pocket_wallet_backup_" + System.currentTimeMillis() + ".db")
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import DB") },
-                            onClick = { 
-                                showMenu = false
-                                dbImportLauncher.launch(arrayOf("*/*"))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export to CSV") },
-                            onClick = { 
-                                showMenu = false
-                                csvExportLauncher.launch("transactions_" + System.currentTimeMillis() + ".csv")
-                            }
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = Color.White,
-                    actionIconContentColor = Color.White
+    if (showThemePicker) {
+        ThemePickerDialog(
+            currentStyle = themeStyle,
+            isDarkMode = isDarkMode,
+            isAutoShuffle = isAutoThemeShuffle,
+            onSelectStyle = { viewModel.setThemeStyle(it) },
+            onToggleDarkMode = { viewModel.toggleTheme() },
+            onToggleAutoShuffle = { viewModel.setAutoThemeShuffle(it) },
+            onDismiss = { showThemePicker = false }
+        )
+    }
+
+    AppThemedBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = { Text("Pocket Wallet", fontWeight = FontWeight.Bold) },
+                    actions = {
+                        IconButton(onClick = { showThemePicker = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Choose Theme"
+                            )
+                        }
+                        IconButton(onClick = { viewModel.toggleTheme() }) {
+                            Icon(
+                                imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Toggle Theme"
+                            )
+                        }
+                        IconButton(onClick = { showMenu = !showMenu }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Options")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Export DB") },
+                                onClick = {
+                                    showMenu = false
+                                    dbExportLauncher.launch("pocket_wallet_backup_" + System.currentTimeMillis() + ".db")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import DB") },
+                                onClick = {
+                                    showMenu = false
+                                    dbImportLauncher.launch(arrayOf("*/*"))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export to CSV") },
+                                onClick = {
+                                    showMenu = false
+                                    csvExportLauncher.launch("transactions_" + System.currentTimeMillis() + ".csv")
+                                }
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = topBarContainerColor(),
+                        titleContentColor = topBarContentColor(),
+                        actionIconContentColor = topBarContentColor()
+                    )
                 )
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = {
-                val firstSelectedId = selectedAccountIds.firstOrNull() ?: -1L
-                onNavigateToAddTransaction(firstSelectedId, -1L)
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "Add Transaction")
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = {
+                        val firstSelectedId = selectedAccountIds.firstOrNull() ?: -1L
+                        onNavigateToAddTransaction(firstSelectedId, -1L)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Transaction")
+                }
             }
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
-        ) {
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(bottom = 88.dp)
+            ) {
             item {
                 AccountGrid(
                     accounts = accounts,
@@ -204,13 +254,13 @@ fun HomeScreen(
                             viewModel.toggleAccountSelection(id)
                         }
                     },
-                    onAccountLongClick = { 
+                    onAccountLongClick = {
                         isSelectionMode = true
                         viewModel.toggleAccountSelection(it.account.id)
                     },
-                    onSelectAllClick = { 
+                    onSelectAllClick = {
                         isSelectionMode = false
-                        viewModel.selectAllAccounts() 
+                        viewModel.selectAllAccounts()
                     },
                     onAddAccountClick = onNavigateToAddAccount,
                     onSettingsClick = onNavigateToAccountList,
@@ -219,43 +269,37 @@ fun HomeScreen(
                     }
                 )
             }
-            
+
             item {
                 RecentTransactions(
                     transactions = transactions,
                     allAccounts = accounts,
                     onTransactionClick = { onNavigateToAddTransaction(it.accountId, it.id) },
                     onCategoryClick = { showCategoryPickerForTransaction = it },
-                    onViewAllClick = { 
-                        val firstId = selectedAccountIds.firstOrNull() ?: -1L
-                        onNavigateToAccountDetail(firstId) 
-                    }
+                    onViewAllClick = { onNavigateToAccountDetail(selectedAccountIds) }
                 )
             }
 
             item {
                 SpendingAnalysis(
                     data = spendingByCategory,
-                    onGoDeeperClick = {
-                        val firstId = selectedAccountIds.firstOrNull() ?: -1L
-                        onNavigateToCategorySpending(firstId)
-                    }
+                    currencySymbol = currencySymbol,
+                    onGoDeeperClick = { onNavigateToCategorySpending(selectedAccountIds) }
                 )
             }
 
             item {
-                val effectiveIds = if (selectedAccountIds.isEmpty()) accounts.map { it.account.id } else selectedAccountIds.toList()
-                val totalBalance = accounts.filter { it.account.id in effectiveIds }.sumOf { it.balance }
+                val totalBalance = effectiveAccounts.sumOf { it.balance }
                 BalanceTrendCard(
                     title = "Balance Trend",
                     todayBalance = totalBalance,
                     trendData = balanceTrend,
-                    onShowMoreClick = {
-                        onNavigateToAnalytics(selectedAccountIds.firstOrNull() ?: -1L, 2)
-                    }
+                    currencySymbol = currencySymbol,
+                    onShowMoreClick = { onNavigateToAnalytics(selectedAccountIds, 2) }
                 )
             }
         }
+    }
     }
 }
 
@@ -276,8 +320,9 @@ fun AccountGrid(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = themedCardBorder(),
+        colors = themedCardColors()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -360,29 +405,27 @@ fun SmallBankCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else Modifier),
-        shape = RoundedCornerShape(8.dp),
+            .then(if (isSelected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(12.dp)) else Modifier),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
             containerColor = baseColor
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp), 
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                account.account.name, 
-                fontWeight = FontWeight.Bold, 
-                color = Color.White, 
+                account.account.name,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontSize = 13.sp
             )
-            val currencySymbol = if (account.account.currency == "INR") "₹" else account.account.currency
-            val formattedBalance = formatCurrency(account.balance)
             Text(
-                currencySymbol + " " + formattedBalance, 
-                color = Color.White, 
+                formatMoney(account.balance, account.account.currency),
+                color = Color.White,
                 fontSize = 13.sp,
                 maxLines = 2,
                 lineHeight = 16.sp,
@@ -416,31 +459,18 @@ fun AddAccountCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun SpendingAnalysis(
     data: List<CategorySum>,
+    currencySymbol: String = "₹",
     onGoDeeperClick: () -> Unit
 ) {
     val totalSum = data.sumOf { it.total }
     var selectedCategoryValue by remember(data) { mutableStateOf<Pair<String, Double>?>(null) }
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface.toArgb()
 
-    val aggregatedData = remember(data) {
-        val map = mutableMapOf<String, Double>()
-        data.forEach { item ->
-            val mainCategory = CATEGORY_DATA.find { cat -> 
-                cat.name.lowercase(Locale.getDefault()) == item.category.lowercase(Locale.getDefault()) || 
-                cat.subcategories.any { sub -> sub.name.lowercase(Locale.getDefault()) == item.category.lowercase(Locale.getDefault()) }
-            }?.name ?: "Other"
-            map[mainCategory] = (map[mainCategory] ?: 0.0) + item.total
-        }
-        map.map { CategorySum(it.key, it.value) }.sortedByDescending { it.total }
-    }
-
-    val centerText = remember(totalSum, selectedCategoryValue) {
+    val centerText = remember(totalSum, selectedCategoryValue, currencySymbol) {
         if (selectedCategoryValue != null) {
-            val formattedValue = formatCurrency(selectedCategoryValue!!.second)
-            selectedCategoryValue!!.first + "\n₹ " + formattedValue
+            selectedCategoryValue!!.first + "\n" + formatMoney(selectedCategoryValue!!.second, currencySymbol)
         } else {
-            val formattedTotal = formatCurrency(totalSum)
-            "Total \n₹ " + formattedTotal
+            "Total \n" + formatMoney(totalSum, currencySymbol)
         }
     }
 
@@ -448,8 +478,9 @@ fun SpendingAnalysis(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = themedCardBorder(),
+        colors = themedCardColors()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -463,7 +494,7 @@ fun SpendingAnalysis(
                 }
             }
 
-            if (aggregatedData.isNotEmpty()) {
+            if (data.isNotEmpty()) {
                 AndroidView(
                     factory = { context ->
                         PieChart(context).apply {
@@ -494,16 +525,11 @@ fun SpendingAnalysis(
                     },
                     modifier = Modifier.fillMaxWidth().height(280.dp),
                     update = { pieChart ->
-                        val entries = aggregatedData.map { PieEntry(it.total.toFloat(), it.category) }
+                        val entries = data.map { PieEntry(it.total.toFloat(), it.category) }
                         val dataSet = PieDataSet(entries, "").apply {
-                            colors = aggregatedData.map { item ->
+                            colors = data.map { item ->
                                 val color = CATEGORY_DATA.find { it.name == item.category }?.color ?: Color.Gray
-                                android.graphics.Color.argb(
-                                    (color.alpha * 255).toInt(),
-                                    (color.red * 255).toInt(),
-                                    (color.green * 255).toInt(),
-                                    (color.blue * 255).toInt()
-                                )
+                                color.toArgb()
                             }
                             valueTextColor = android.graphics.Color.WHITE
                             valueTextSize = 12f
@@ -517,7 +543,7 @@ fun SpendingAnalysis(
                 )
             } else {
                 Box(Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) {
-                    Text("No spending data available.", color = Color.Gray)
+                    Text("No spending data available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -525,12 +551,12 @@ fun SpendingAnalysis(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
             ) {
-                aggregatedData.forEach { item ->
+                data.forEach { item ->
                     val catColor = CATEGORY_DATA.find { it.name == item.category }?.color ?: Color.Gray
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(catColor))
                         Spacer(Modifier.width(4.dp))
-                        Text(text = item.category, fontSize = 12.sp, color = Color.Gray)
+                        Text(text = item.category, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -550,8 +576,9 @@ fun RecentTransactions(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = themedCardBorder(),
+        colors = themedCardColors()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -571,7 +598,7 @@ fun RecentTransactions(
             ) {
                 if (transactions.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
-                        Text("No transactions yet.", color = Color.Gray)
+                        Text("No transactions yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     repeat(5) { index ->
@@ -630,28 +657,100 @@ private suspend fun exportDatabase(context: Context, uri: Uri) {
     }
 }
 
-private suspend fun importDatabase(context: Context, uri: Uri): Boolean {
+private suspend fun stageAndValidateDatabase(context: Context, uri: Uri): File? {
+    return withContext(Dispatchers.IO) {
+        val tempFile = File(context.cacheDir, "import_stage_${System.currentTimeMillis()}.db")
+        try {
+            val inputStream = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open selected file")
+            inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+
+            if (tempFile.length() < 100) {
+                throw IllegalArgumentException("Selected file is not a valid Pocket Wallet backup")
+            }
+
+            val header = ByteArray(16)
+            FileInputStream(tempFile).use { fis ->
+                if (fis.read(header) < 16) {
+                    throw IllegalArgumentException("Selected file is too small")
+                }
+            }
+            val magic = String(header, Charsets.US_ASCII)
+            if (!magic.startsWith("SQLite format 3")) {
+                throw IllegalArgumentException("Selected file is not a SQLite database")
+            }
+
+            SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val requiredTables = setOf("accounts", "transactions")
+                val foundTables = mutableSetOf<String>()
+                db.rawQuery(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('accounts','transactions')",
+                    null
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        foundTables.add(cursor.getString(0))
+                    }
+                }
+                if (!foundTables.containsAll(requiredTables)) {
+                    throw IllegalArgumentException("Database is missing Pocket Wallet tables")
+                }
+            }
+
+            tempFile
+        } catch (e: Exception) {
+            tempFile.delete()
+            e.printStackTrace()
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+            null
+        }
+    }
+}
+
+private suspend fun replaceDatabaseFromStaged(context: Context, stagedFile: File): Boolean {
     return withContext(Dispatchers.IO) {
         val dbFile = context.getDatabasePath("pocket_ledger_db")
+        val backupOldFile = File(context.cacheDir, "prev_db_backup_${System.currentTimeMillis()}.db")
         val shmFile = File(dbFile.path + "-shm")
         val walFile = File(dbFile.path + "-wal")
-        
-        try {
-            context.getSharedPreferences("ledger_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+        val journalFile = File(dbFile.path + "-journal")
 
+        try {
+            if (dbFile.exists()) {
+                dbFile.copyTo(backupOldFile, overwrite = true)
+            }
             if (shmFile.exists()) shmFile.delete()
             if (walFile.exists()) walFile.delete()
+            if (journalFile.exists()) journalFile.delete()
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            FileInputStream(stagedFile).use { input ->
                 FileOutputStream(dbFile).use { output ->
                     input.copyTo(output)
                 }
             }
+
+            context.getSharedPreferences("ledger_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .remove("selected_account_ids")
+                .apply()
+
+            backupOldFile.delete()
+            stagedFile.delete()
             true
         } catch (e: Exception) {
+            if (backupOldFile.exists()) {
+                backupOldFile.copyTo(dbFile, overwrite = true)
+                backupOldFile.delete()
+            }
+            stagedFile.delete()
             e.printStackTrace()
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "Import failed: " + e.message, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
             false
         }

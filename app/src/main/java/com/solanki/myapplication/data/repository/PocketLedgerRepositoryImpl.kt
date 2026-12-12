@@ -60,14 +60,31 @@ class PocketLedgerRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteTransaction(transaction: Transaction) {
-        dao.deleteTransaction(transaction)
+        dao.deleteTransactionOrGroup(transaction)
     }
+
+    override suspend fun getTransactionsByTransferGroup(groupId: String): List<Transaction> =
+        dao.getTransactionsByTransferGroup(groupId)
+
+    override suspend fun saveTransferGroup(oldGroupId: String?, transactions: List<Transaction>) {
+        dao.saveTransferGroup(oldGroupId, transactions)
+    }
+
+    override suspend fun getTransactionsSnapshot(accountIds: List<Long>): List<Transaction> =
+        if (accountIds.isEmpty()) dao.getAllTransactionsSnapshot()
+        else dao.getTransactionsSnapshotForAccounts(accountIds)
 
     override fun getTotalIncomeForAccount(accountId: Long): Flow<Double?> =
         dao.getTotalIncomeForAccount(accountId)
 
     override fun getTotalExpenseForAccount(accountId: Long): Flow<Double?> =
         dao.getTotalExpenseForAccount(accountId)
+
+    override fun getTotalIncomeForAllAccounts(): Flow<Double?> =
+        dao.getTotalIncomeForAllAccounts()
+
+    override fun getTotalExpenseForAllAccounts(): Flow<Double?> =
+        dao.getTotalExpenseForAllAccounts()
 
     override fun getSpendingByCategory(since: Long, until: Long): Flow<List<CategorySum>> =
         dao.getSpendingByCategory(since, until)
@@ -121,40 +138,53 @@ class PocketLedgerRepositoryImpl @Inject constructor(
         since: Long,
         until: Long
     ): Flow<List<Pair<Long, Double>>> {
-        return dao.getAllAccounts().combine(dao.getAllTransactions(0, until)) { accounts, allTransactions ->
+        return dao.getAllAccounts().combine(dao.getAllTransactions()) { accounts, allTransactions ->
             val selectedAccounts = if (accountIds.isEmpty()) accounts else accounts.filter { it.id in accountIds }
+            if (selectedAccounts.isEmpty()) return@combine emptyList()
+
+            val selectedAccountIdSet = selectedAccounts.map { it.id }.toSet()
             val initialBalanceSum = selectedAccounts.sumOf { it.initialBalance }
-            
-            val filteredTransactions = allTransactions.filter { it.accountId in selectedAccounts.map { acc -> acc.id } }
-            val sortedTrans = filteredTransactions.sortedBy { it.date }
-            
-            val trend = mutableListOf<Pair<Long, Double>>()
-            var currentBalance = initialBalanceSum
-            
-            // Calculate balance before 'since' if applicable
-            if (since > 0) {
-                val balanceBeforeSince = initialBalanceSum + sortedTrans.filter { it.date < since }.sumOf { 
-                    when (it.type) {
-                        TransactionType.EXPENSE -> -it.amount
-                        TransactionType.INCOME -> it.amount
-                        else -> 0.0 // Explicitly ignore other types if they shouldn't affect balance
-                    }
-                }
-                trend.add(since to balanceBeforeSince)
-                currentBalance = balanceBeforeSince
-            } else {
-                trend.add(0L to initialBalanceSum)
+            val now = System.currentTimeMillis()
+            val upperBound = if (until == Long.MAX_VALUE) maxOf(now, allTransactions.maxOfOrNull { it.date } ?: now) else until
+
+            val filteredTransactions = allTransactions
+                .filter { it.accountId in selectedAccountIdSet && it.date <= upperBound }
+                .sortedWith(compareBy<Transaction> { it.date }.thenBy { it.time }.thenBy { it.id })
+
+            fun signedAmount(trans: Transaction): Double = when (trans.type) {
+                TransactionType.EXPENSE -> -trans.amount
+                TransactionType.INCOME -> trans.amount
+                else -> 0.0
             }
 
-            sortedTrans.filter { it.date >= since }.forEach { trans ->
-                currentBalance += when (trans.type) {
-                    TransactionType.EXPENSE -> -trans.amount
-                    TransactionType.INCOME -> trans.amount
-                    else -> 0.0
-                }
-                trend.add(trans.date to currentBalance)
+            // Use a LinkedHashMap keyed by timestamp so duplicate timestamps keep the latest cumulative balance.
+            val trendByTime = linkedMapOf<Long, Double>()
+            var currentBalance = initialBalanceSum
+
+            if (since > 0L) {
+                currentBalance += filteredTransactions
+                    .filter { it.date < since }
+                    .sumOf { signedAmount(it) }
+                trendByTime[since] = currentBalance
+            } else {
+                val startAnchor = filteredTransactions.firstOrNull()?.date?.let { it - 86_400_000L } ?: now
+                trendByTime[startAnchor] = initialBalanceSum
             }
-            trend
+
+            filteredTransactions
+                .filter { since <= 0L || it.date >= since }
+                .forEach { trans ->
+                    currentBalance += signedAmount(trans)
+                    trendByTime[trans.date] = currentBalance
+                }
+
+            val effectiveUntil = if (until == Long.MAX_VALUE) now else minOf(now, until)
+            val lastTime = trendByTime.keys.lastOrNull() ?: 0L
+            if (effectiveUntil > lastTime) {
+                trendByTime[effectiveUntil] = currentBalance
+            }
+
+            trendByTime.entries.map { it.key to it.value }
         }
     }
 
@@ -198,6 +228,8 @@ class PocketLedgerRepositoryImpl @Inject constructor(
 
     // Template implementation
     override fun getAllTemplates(): Flow<List<Template>> = dao.getAllTemplates()
+
+    override suspend fun getTemplateById(templateId: Long): Template? = dao.getTemplateById(templateId)
 
     override suspend fun insertTemplate(template: Template) {
         dao.insertTemplate(template)

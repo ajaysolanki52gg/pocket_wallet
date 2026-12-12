@@ -21,8 +21,8 @@ fun NavGraph(navController: NavHostController) {
     ) {
         composable(Screen.Home.route) {
             HomeScreen(
-                onNavigateToAccountDetail = { accountId ->
-                    navController.navigate(Screen.Analytics.createRoute(accountId, 0))
+                onNavigateToAccountDetail = { accountIds ->
+                    navController.navigate(Screen.Analytics.createRoute(accountIds, 0))
                 },
                 onNavigateToAddAccount = {
                     navController.navigate(Screen.AddEditAccount.createRoute())
@@ -33,11 +33,11 @@ fun NavGraph(navController: NavHostController) {
                 onNavigateToAddTransaction = { accountId, transactionId ->
                     navController.navigate(Screen.AddEditTransaction.createRoute(accountId, transactionId))
                 },
-                onNavigateToCategorySpending = { accountId ->
-                    navController.navigate(Screen.Analytics.createRoute(accountId, 1))
+                onNavigateToCategorySpending = { accountIds ->
+                    navController.navigate(Screen.Analytics.createRoute(accountIds, 1))
                 },
-                onNavigateToAnalytics = { accountId, initialPage ->
-                    navController.navigate(Screen.Analytics.createRoute(accountId, initialPage))
+                onNavigateToAnalytics = { accountIds, initialPage ->
+                    navController.navigate(Screen.Analytics.createRoute(accountIds, initialPage))
                 }
             )
         }
@@ -52,14 +52,15 @@ fun NavGraph(navController: NavHostController) {
         composable(
             route = Screen.Analytics.route,
             arguments = listOf(
-                navArgument("accountId") { type = NavType.LongType },
+                navArgument("accountIds") { type = NavType.StringType },
                 navArgument("initialPage") { type = NavType.IntType }
             )
         ) { backStackEntry ->
-            val accountId = backStackEntry.arguments?.getLong("accountId") ?: -1L
+            val accountIdsArg = backStackEntry.arguments?.getString("accountIds") ?: "all"
             val initialPage = backStackEntry.arguments?.getInt("initialPage") ?: 0
+            val firstAccountId = accountIdsArg.split(",").firstOrNull()?.toLongOrNull() ?: -1L
             AnalyticsScreen(
-                accountId = accountId,
+                accountId = firstAccountId,
                 initialPage = initialPage,
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToEditTransaction = { accId, transId ->

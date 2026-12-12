@@ -38,12 +38,14 @@ class AddEditAccountViewModel @Inject constructor(
     val eventFlow = _eventFlow.asSharedFlow()
 
     private var currentAccountId: Long? = null
+    private var loadedAccount: Account? = null
 
     init {
         savedStateHandle.get<Long>("accountId")?.let { accountId ->
             if (accountId != -1L) {
                 viewModelScope.launch {
                     repository.getAccountById(accountId)?.also { account ->
+                        loadedAccount = account
                         currentAccountId = account.id
                         _accountName.value = account.name
                         _accountColor.value = account.color
@@ -82,18 +84,34 @@ class AddEditAccountViewModel @Inject constructor(
                         }
                         
                         // Robust parsing for different locales (e.g., handling comma as decimal separator)
-                        val balanceString = _initialBalance.value.replace(',', '.')
-                        val balance = balanceString.toDoubleOrNull() ?: 0.0
+                        val balanceString = _initialBalance.value.trim().replace(',', '.')
+                        val balance = if (balanceString.isEmpty()) {
+                            0.0
+                        } else {
+                            balanceString.toDoubleOrNull() ?: run {
+                                _eventFlow.emit(UiEvent.ShowSnackbar("Please enter a valid initial balance"))
+                                return@launch
+                            }
+                        }
 
-                        val account = Account(
-                            id = currentAccountId ?: 0,
-                            name = _accountName.value,
-                            color = _accountColor.value,
-                            currency = _accountCurrency.value,
-                            initialBalance = balance
-                        )
-                        
-                        if (currentAccountId != null && currentAccountId != 0L) {
+                        val existing = loadedAccount
+                        val account = if (existing != null && currentAccountId != null && currentAccountId != 0L) {
+                            existing.copy(
+                                name = _accountName.value.trim(),
+                                color = _accountColor.value,
+                                currency = _accountCurrency.value,
+                                initialBalance = balance
+                            )
+                        } else {
+                            Account(
+                                name = _accountName.value.trim(),
+                                color = _accountColor.value,
+                                currency = _accountCurrency.value,
+                                initialBalance = balance
+                            )
+                        }
+
+                        if (existing != null && currentAccountId != null && currentAccountId != 0L) {
                             repository.updateAccount(account)
                         } else {
                             repository.insertAccount(account)

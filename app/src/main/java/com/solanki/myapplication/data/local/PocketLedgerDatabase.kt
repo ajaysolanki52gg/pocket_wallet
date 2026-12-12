@@ -9,7 +9,7 @@ import com.solanki.myapplication.data.model.Account
 import com.solanki.myapplication.data.model.Transaction
 import com.solanki.myapplication.data.model.Template
 
-@Database(entities = [Account::class, Transaction::class, Template::class], version = 3, exportSchema = false)
+@Database(entities = [Account::class, Transaction::class, Template::class], version = 4, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class PocketLedgerDatabase : RoomDatabase() {
     abstract val dao: PocketLedgerDao
@@ -35,6 +35,14 @@ abstract class PocketLedgerDatabase : RoomDatabase() {
                         createdAt INTEGER NOT NULL
                     )
                 """.trimIndent())
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN transferGroupId TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN parentCategory TEXT")
+                db.execSQL("ALTER TABLE templates ADD COLUMN parentCategory TEXT")
             }
         }
     }

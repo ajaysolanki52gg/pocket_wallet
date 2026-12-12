@@ -3,32 +3,79 @@ package com.solanki.myapplication.ui.theme
 import androidx.compose.ui.graphics.Color
 import kotlin.random.Random
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+enum class AppThemeStyle(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val previewPrimary: Color,
+    val previewAccent: Color,
+    val isGlass: Boolean = false
+) {
+    EMERALD(
+        id = "emerald",
+        displayName = "Emerald",
+        subtitle = "Warm ivory & forest green",
+        previewPrimary = Color(0xFF0F5132),
+        previewAccent = Color(0xFF34D399)
+    ),
+    GLASS(
+        id = "glass",
+        displayName = "Liquid Glass",
+        subtitle = "Frosted translucent aurora",
+        previewPrimary = Color(0xFF0EA5E9),
+        previewAccent = Color(0xFF34D399),
+        isGlass = true
+    ),
+    SAPPHIRE(
+        id = "sapphire",
+        displayName = "Sapphire",
+        subtitle = "Crisp slate & cobalt blue",
+        previewPrimary = Color(0xFF1D4ED8),
+        previewAccent = Color(0xFF60A5FA)
+    ),
+    SUNSET(
+        id = "sunset",
+        displayName = "Sunset Copper",
+        subtitle = "Warm terracotta & amber",
+        previewPrimary = Color(0xFF9A3412),
+        previewAccent = Color(0xFFFB923C)
+    ),
+    AMETHYST(
+        id = "amethyst",
+        displayName = "Amethyst",
+        subtitle = "Royal plum & soft violet",
+        previewPrimary = Color(0xFF5B21B6),
+        previewAccent = Color(0xFFA78BFA)
+    );
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+    companion object {
+        fun fromId(id: String?): AppThemeStyle {
+            return entries.find { it.id == id } ?: EMERALD
+        }
+    }
+}
 
-val IncomeGreen = Color(0xFF4CAF50)
-val ExpenseRed = Color(0xFFF44336)
+// Semantic Finance Colors
+val IncomeGreen = Color(0xFF16A34A)
+val ExpenseRed = Color(0xFFDC2626)
+val TransferBlue = Color(0xFF0EA5E9)
 
+// Curated editorial account card palette
 val BankColors = listOf(
-    Color(0xFF1E88E5), // Blue
-    Color(0xFFD81B60), // Pink
-    Color(0xFF8E24AA), // Purple
-    Color(0xFF00897B), // Teal
-    Color(0xFFF4511E), // Deep Orange
-    Color(0xFF43A047), // Green
-    Color(0xFFFFB300)  // Amber
+    Color(0xFF0F5132), // Forest Emerald
+    Color(0xFF1E293B), // Midnight Navy
+    Color(0xFF6D28D9), // Royal Plum
+    Color(0xFFC2410C), // Terracotta
+    Color(0xFF0F766E), // Ocean Teal
+    Color(0xFFBE123C), // Burgundy Rose
+    Color(0xFFB45309), // Warm Ochre
+    Color(0xFF1D4ED8), // Deep Cobalt
+    Color(0xFF374151)  // Graphite
 )
 
-
 fun generateRandomColorHex(): String {
-    val red = Random.nextInt(100, 256)
-    val green = Random.nextInt(100, 256)
-    val blue = Random.nextInt(100, 256)
-
+    val red = Random.nextInt(40, 175)
+    val green = Random.nextInt(50, 175)
+    val blue = Random.nextInt(50, 175)
     return String.format("#%02X%02X%02X", red, green, blue)
 }

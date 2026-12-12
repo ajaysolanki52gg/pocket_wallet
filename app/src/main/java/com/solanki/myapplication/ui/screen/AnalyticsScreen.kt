@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,11 @@ import com.github.mikephil.charting.highlight.Highlight
 import com.github.mikephil.charting.listener.OnChartValueSelectedListener
 import com.solanki.myapplication.data.model.Transaction
 import com.solanki.myapplication.domain.model.AccountWithBalance
+import com.solanki.myapplication.ui.theme.AppThemedBackground
+import com.solanki.myapplication.ui.theme.themedCardBorder
+import com.solanki.myapplication.ui.theme.themedCardColors
+import com.solanki.myapplication.ui.theme.topBarContainerColor
+import com.solanki.myapplication.ui.theme.topBarContentColor
 import com.solanki.myapplication.ui.viewmodel.AnalyticsViewModel
 import com.solanki.myapplication.ui.viewmodel.TimeFilter
 import com.solanki.myapplication.ui.viewmodel.TransactionGroup
@@ -91,17 +97,13 @@ fun AnalyticsScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showCategoryPickerForTransaction by remember { mutableStateOf<Transaction?>(null) }
 
-    // Auto-adjust default filter based on tab: 30D for Balance, 7D for others
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage == 2) { // Balance tab
-            if (currentTimeFilter != TimeFilter.LAST_30_DAYS && currentTimeFilter != TimeFilter.CUSTOM) {
-                viewModel.setTimeFilter(TimeFilter.LAST_30_DAYS)
-            }
-        } else { // Transactions or Spending
-            if (currentTimeFilter == TimeFilter.LAST_30_DAYS) {
-                viewModel.setTimeFilter(TimeFilter.LAST_7_DAYS)
-            }
-        }
+    val effectiveAccounts = remember(accountsWithBalance, selectedAccountIds) {
+        if (selectedAccountIds.isEmpty()) accountsWithBalance
+        else accountsWithBalance.filter { it.account.id in selectedAccountIds }
+    }
+    val currencySymbol = remember(effectiveAccounts) {
+        val distinct = effectiveAccounts.map { normalizeCurrencySymbol(it.account.currency) }.distinct()
+        if (distinct.size == 1) distinct.first() else "₹"
     }
 
     val csvExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -117,9 +119,10 @@ fun AnalyticsScreen(
             onDismissRequest = { showStartDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    val start = datePickerState.selectedDateMillis
-                    val end = customRange?.second ?: System.currentTimeMillis()
-                    if (start != null) {
+                    datePickerState.selectedDateMillis?.let { utcMillis ->
+                        val start = utcDatePickerMillisToLocalStart(utcMillis)
+                        val existingEnd = customRange?.second ?: localEndOfDay(System.currentTimeMillis())
+                        val end = if (existingEnd < start) localEndOfDay(start) else existingEnd
                         viewModel.setCustomDateRange(start, end)
                     }
                     showStartDatePicker = false
@@ -139,9 +142,10 @@ fun AnalyticsScreen(
             onDismissRequest = { showEndDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    val end = datePickerState.selectedDateMillis
-                    val start = customRange?.first ?: System.currentTimeMillis()
-                    if (end != null) {
+                    datePickerState.selectedDateMillis?.let { utcMillis ->
+                        val end = utcDatePickerMillisToLocalEnd(utcMillis)
+                        val existingStart = customRange?.first ?: localStartOfDay(end)
+                        val start = if (existingStart > end) localStartOfDay(end) else existingStart
                         viewModel.setCustomDateRange(start, end)
                     }
                     showEndDatePicker = false
@@ -175,7 +179,7 @@ fun AnalyticsScreen(
                     selectedTransaction?.let { viewModel.deleteTransaction(it) }
                     selectedTransaction = null
                     showDeleteConfirm = false
-                }) { Text("Delete", color = Color.Red) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
@@ -185,18 +189,20 @@ fun AnalyticsScreen(
 
     if (showCategoryPickerForTransaction != null) {
         CategoryPickerDialog(
-            onCategorySelected = { newCategory ->
-                viewModel.updateTransactionCategory(showCategoryPickerForTransaction!!, newCategory)
+            onCategorySelected = { newCategory, parentCategory ->
+                viewModel.updateTransactionCategory(showCategoryPickerForTransaction!!, newCategory, parentCategory)
                 showCategoryPickerForTransaction = null
             },
             onDismiss = { showCategoryPickerForTransaction = null }
         )
     }
 
-    Scaffold(
-        topBar = {
-            Surface(color = MaterialTheme.colorScheme.primary, shadowElevation = 4.dp) {
-                val onPrimary = MaterialTheme.colorScheme.onPrimary
+    AppThemedBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+            Surface(color = topBarContainerColor(), shadowElevation = 4.dp) {
+                val onTopBar = topBarContentColor()
                 Column {
                     if (selectedTransaction == null) {
                         if (isSearching) {
@@ -206,7 +212,8 @@ fun AnalyticsScreen(
                                 onClose = { 
                                     isSearching = false
                                     viewModel.onSearchQueryChange("")
-                                }
+                                },
+                                contentColor = onTopBar
                             )
                         } else {
                             TopAppBar(
@@ -283,9 +290,9 @@ fun AnalyticsScreen(
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = Color.Transparent,
-                                    titleContentColor = onPrimary,
-                                    navigationIconContentColor = onPrimary,
-                                    actionIconContentColor = onPrimary
+                                    titleContentColor = onTopBar,
+                                    navigationIconContentColor = onTopBar,
+                                    actionIconContentColor = onTopBar
                                 )
                             )
                         }
@@ -320,12 +327,12 @@ fun AnalyticsScreen(
                     TabRow(
                         selectedTabIndex = pagerState.currentPage,
                         containerColor = Color.Transparent,
-                        contentColor = onPrimary,
+                        contentColor = onTopBar,
                         indicator = { tabPositions ->
                             if (pagerState.currentPage < tabPositions.size) {
                                 TabRowDefaults.SecondaryIndicator(
                                     modifier = Modifier.tabIndicatorOffset(tabPositions[pagerState.currentPage]),
-                                    color = onPrimary,
+                                    color = MaterialTheme.colorScheme.secondary,
                                     height = 3.dp
                                 )
                             }
@@ -337,8 +344,8 @@ fun AnalyticsScreen(
                                 selected = pagerState.currentPage == index,
                                 onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                                 text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                unselectedContentColor = onPrimary.copy(alpha = 0.7f),
-                                selectedContentColor = onPrimary
+                                unselectedContentColor = onTopBar.copy(alpha = 0.65f),
+                                selectedContentColor = onTopBar
                             )
                         }
                     }
@@ -372,7 +379,6 @@ fun AnalyticsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
         ) { page ->
             when (page) {
                 0 -> TransactionHistoryContent(
@@ -401,6 +407,7 @@ fun AnalyticsScreen(
                     selectedSubcategory = selectedSubcategory,
                     transactions = spendingTransactions,
                     allAccounts = allAccounts,
+                    currencySymbol = currencySymbol,
                     onCategorySelected = { viewModel.selectCategory(it) },
                     onSubcategorySelected = { viewModel.selectSubcategory(it) },
                     onToggleBreakdown = { viewModel.toggleBreakdownMode() },
@@ -415,10 +422,12 @@ fun AnalyticsScreen(
                 2 -> BalanceTabContent(
                     balanceTrend = balanceTrend,
                     accountsWithBalance = accountsWithBalance,
-                    selectedAccountIds = selectedAccountIds
+                    selectedAccountIds = selectedAccountIds,
+                    currencySymbol = currencySymbol
                 )
             }
         }
+    }
     }
 }
 
@@ -426,7 +435,8 @@ fun AnalyticsScreen(
 fun BalanceTabContent(
     balanceTrend: List<Pair<Long, Double>>,
     accountsWithBalance: List<AccountWithBalance>,
-    selectedAccountIds: Set<Long>
+    selectedAccountIds: Set<Long>,
+    currencySymbol: String = "₹"
 ) {
     val effectiveAccounts = if (selectedAccountIds.isEmpty()) accountsWithBalance 
                              else accountsWithBalance.filter { it.account.id in selectedAccountIds }
@@ -442,7 +452,8 @@ fun BalanceTabContent(
             BalanceTrendCard(
                 title = "Balance Trend",
                 todayBalance = totalBalance,
-                trendData = balanceTrend
+                trendData = balanceTrend,
+                currencySymbol = currencySymbol
             )
         }
 
@@ -450,9 +461,10 @@ fun BalanceTabContent(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(16.dp),
+                border = themedCardBorder(),
+                colors = themedCardColors()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Balance by accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -488,7 +500,7 @@ fun AccountBalanceBar(account: AccountWithBalance, maxBalance: Double) {
         ) {
             Text(account.account.name, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(
-                "₹ ${formatCurrency(account.balance)}",
+                formatMoney(account.balance, account.account.currency),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -513,14 +525,18 @@ fun AccountBalanceBar(account: AccountWithBalance, maxBalance: Double) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchBar(query: String, onQueryChange: (String) -> Unit, onClose: () -> Unit) {
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
+fun SearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary
+) {
     TopAppBar(
         title = {
             TextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search transactions...", color = onPrimary.copy(alpha = 0.6f)) },
+                placeholder = { Text("Search transactions...", color = contentColor.copy(alpha = 0.6f)) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -528,21 +544,21 @@ fun SearchBar(query: String, onQueryChange: (String) -> Unit, onClose: () -> Uni
                     disabledContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
-                    focusedTextColor = onPrimary,
-                    unfocusedTextColor = onPrimary
+                    focusedTextColor = contentColor,
+                    unfocusedTextColor = contentColor
                 ),
                 singleLine = true
             )
         },
         navigationIcon = {
             IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = onPrimary)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = contentColor)
             }
         },
         actions = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = onPrimary)
+                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = contentColor)
                 }
             }
         },
@@ -567,36 +583,35 @@ fun TransactionHistoryContent(
         if (groupedTransactions.isEmpty()) {
             item {
                 Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No transactions found.", color = Color.Gray)
+                    Text("No transactions found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
-            groupedTransactions.forEach { group ->
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column {
-                            TransactionGroupHeader(group)
-                            group.transactions.forEachIndexed { index, transaction ->
-                                val account = allAccounts.find { it.id == transaction.accountId }
-                                TransactionItem(
-                                    transaction = transaction,
-                                    isSelected = transaction.id == selectedTransactionId,
-                                    accountName = account?.name,
-                                    onClick = { onTransactionClick(transaction) },
-                                    onLongClick = { onTransactionLongClick(transaction) },
-                                    onCategoryClick = { onCategoryClick(transaction) }
+            items(groupedTransactions, key = { it.title }) { group ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = themedCardBorder(),
+                    colors = themedCardColors()
+                ) {
+                    Column {
+                        TransactionGroupHeader(group)
+                        group.transactions.forEachIndexed { index, transaction ->
+                            val account = allAccounts.find { it.id == transaction.accountId }
+                            TransactionItem(
+                                transaction = transaction,
+                                isSelected = transaction.id == selectedTransactionId,
+                                accountName = account?.name,
+                                onClick = { onTransactionClick(transaction) },
+                                onLongClick = { onTransactionLongClick(transaction) },
+                                onCategoryClick = { onCategoryClick(transaction) }
+                            )
+                            if (index < group.transactions.size - 1) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
                                 )
-                                if (index < group.transactions.size - 1) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant
-                                    )
-                                }
                             }
                         }
                     }
@@ -650,6 +665,7 @@ fun CategorySpendingContent(
     selectedSubcategory: String?,
     transactions: List<Transaction>,
     allAccounts: List<com.solanki.myapplication.data.model.Account>,
+    currencySymbol: String = "₹",
     onCategorySelected: (String?) -> Unit,
     onSubcategorySelected: (String?) -> Unit,
     onToggleBreakdown: () -> Unit,
@@ -657,73 +673,71 @@ fun CategorySpendingContent(
     onCategoryItemClick: (Transaction) -> Unit,
     onSeeMoreClick: () -> Unit
 ) {
-    var showAllTransactions by remember { mutableStateOf(false) }
+    var showAllTransactions by remember(selectedCategory, selectedSubcategory, isBreakdownMode) { mutableStateOf(false) }
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
     
     val currentSpending = if (isBreakdownMode) subcategorySpending else spendingByCategory
     val totalSum = currentSpending.sumOf { it.total }
     
-    val centerText = remember(totalSum, selectedCategory, selectedSubcategory, isBreakdownMode, currentSpending) {
+    val centerText = remember(totalSum, selectedCategory, selectedSubcategory, isBreakdownMode, currentSpending, currencySymbol) {
         if (isBreakdownMode) {
             if (selectedSubcategory != null) {
                 val amount = currentSpending.find { it.category == selectedSubcategory }?.total ?: 0.0
-                "$selectedSubcategory\n₹ ${formatCurrency(amount)}"
+                "$selectedSubcategory\n${formatMoney(amount, currencySymbol)}"
             } else {
-                "Breakdown\n₹ ${formatCurrency(totalSum)}"
+                "Breakdown\n${formatMoney(totalSum, currencySymbol)}"
             }
         } else if (selectedCategory != null) {
             val amount = spendingByCategory.find { it.category == selectedCategory }?.total ?: 0.0
-            "$selectedCategory\n₹ ${formatCurrency(amount)}"
+            "$selectedCategory\n${formatMoney(amount, currencySymbol)}"
         } else {
-            "Total\n₹ ${formatCurrency(totalSum)}"
+            "Total\n${formatMoney(totalSum, currencySymbol)}"
         }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.Top,
-        contentPadding = PaddingValues(bottom = 100.dp) // Added bottom padding for filter card
+        contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp)
     ) {
         item {
-            Box(
+            Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp),
+                border = themedCardBorder(),
+                colors = themedCardColors()
             ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isBreakdownMode) "$selectedCategory Breakdown" else "Spending by Categories",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (isBreakdownMode) {
-                                TextButton(onClick = onToggleBreakdown) {
-                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Collapse")
-                                }
-                            } else if (selectedCategory != null) {
-                                Button(
-                                    onClick = onToggleBreakdown,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Text("View Breakdown", fontSize = 12.sp)
-                                }
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBreakdownMode) "$selectedCategory Breakdown" else "Spending by Categories",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (isBreakdownMode) {
+                            TextButton(onClick = onToggleBreakdown) {
+                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Collapse")
+                            }
+                        } else if (selectedCategory != null) {
+                            Button(
+                                onClick = onToggleBreakdown,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("View Breakdown", fontSize = 12.sp)
                             }
                         }
+                    }
 
+                    if (currentSpending.isNotEmpty()) {
                         AndroidView(
                             factory = { context ->
                                 PieChart(context).apply {
@@ -744,8 +758,6 @@ fun CategorySpendingContent(
                                 .fillMaxWidth()
                                 .height(300.dp),
                             update = { pieChart ->
-
-                                // 🔥 IMPORTANT: Listener moved here
                                 pieChart.setOnChartValueSelectedListener(object : OnChartValueSelectedListener {
                                     override fun onValueSelected(e: Entry?, h: Highlight?) {
                                         val entry = e as? PieEntry
@@ -804,61 +816,68 @@ fun CategorySpendingContent(
                                         currentSpending.indexOfFirst { it.category == targetSelected }
 
                                     if (index != -1) {
-                                        pieChart.highlightValue(index.toFloat(), 0)
+                                        pieChart.highlightValue(index.toFloat(), 0, false)
                                     } else {
-                                        pieChart.highlightValue(null)
+                                        pieChart.highlightValue(null, false)
                                     }
                                 } else {
-                                    pieChart.highlightValue(null)
+                                    pieChart.highlightValue(null, false)
                                 }
 
                                 pieChart.invalidate()
                             }
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(240.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            currentSpending.forEachIndexed { index, item ->
-                                val catColor = if (isBreakdownMode) {
-                                    val baseColor = CATEGORY_DATA.find { it.name == selectedCategory }?.color ?: Color.Gray
-                                    getShadedColor(baseColor, index, currentSpending.size)
-                                } else {
-                                    getCategoryIconAndColor(item.category).second
-                                }
-                                
-                                val isSelected = if (isBreakdownMode) selectedSubcategory == item.category else selectedCategory == item.category
-                                
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { 
-                                        if (isBreakdownMode) {
-                                            if (selectedSubcategory == item.category) onSubcategorySelected(null)
-                                            else onSubcategorySelected(item.category)
-                                        } else {
-                                            if (selectedCategory == item.category) onCategorySelected(null)
-                                            else onCategorySelected(item.category)
-                                        }
+                            Text("No spending data available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                    ) {
+                        currentSpending.forEachIndexed { index, item ->
+                            val catColor = if (isBreakdownMode) {
+                                val baseColor = CATEGORY_DATA.find { it.name == selectedCategory }?.color ?: Color.Gray
+                                getShadedColor(baseColor, index, currentSpending.size)
+                            } else {
+                                getCategoryIconAndColor(item.category, selectedCategory).second
+                            }
+
+                            val isSelected = if (isBreakdownMode) selectedSubcategory == item.category else selectedCategory == item.category
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable {
+                                    if (isBreakdownMode) {
+                                        if (selectedSubcategory == item.category) onSubcategorySelected(null)
+                                        else onSubcategorySelected(item.category)
+                                    } else {
+                                        if (selectedCategory == item.category) onCategorySelected(null)
+                                        else onCategorySelected(item.category)
                                     }
-                                ) {
-                                    val targetSelected = if (isBreakdownMode) selectedSubcategory else selectedCategory
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (targetSelected == null || isSelected) catColor else catColor.copy(alpha = 0.3f))
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = item.category,
-                                        fontSize = 12.sp,
-                                        color = if (targetSelected == null || isSelected) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
                                 }
+                            ) {
+                                val targetSelected = if (isBreakdownMode) selectedSubcategory else selectedCategory
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (targetSelected == null || isSelected) catColor else catColor.copy(alpha = 0.3f))
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = item.category,
+                                    fontSize = 12.sp,
+                                    color = if (targetSelected == null || isSelected) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
                             }
                         }
                     }
@@ -867,17 +886,17 @@ fun CategorySpendingContent(
         }
 
         item {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
         val displayTransactions = if (showAllTransactions) transactions else transactions.take(5)
-        
+
         if (displayTransactions.isNotEmpty()) {
             item {
                 Surface(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                 ) {
                     val titleText = if (isBreakdownMode && selectedSubcategory != null) {
                         "Transactions in $selectedSubcategory"
@@ -894,11 +913,11 @@ fun CategorySpendingContent(
                     )
                 }
             }
-            
-            items(displayTransactions) { transaction ->
+
+            items(displayTransactions, key = { it.id }) { transaction ->
                 val account = allAccounts.find { it.id == transaction.accountId }
                 Surface(
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp),
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column {
@@ -912,13 +931,13 @@ fun CategorySpendingContent(
                     }
                 }
             }
-            
+
             if (!showAllTransactions && transactions.size > 5) {
                 item {
                     Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+                        shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
                     ) {
                         TextButton(
                             onClick = { showAllTransactions = true },
@@ -931,8 +950,16 @@ fun CategorySpendingContent(
             }
         } else {
             item {
-                Box(modifier = Modifier.fillMaxWidth().height(100.dp).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-                    Text("No transactions found.", color = Color.Gray)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .height(100.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("No transactions found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -979,8 +1006,9 @@ fun PullUpFilterCard(
             .padding(horizontal = 8.dp)
             .padding(bottom = 8.dp),
         shape = RoundedCornerShape(24.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        border = themedCardBorder(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        colors = themedCardColors()
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -1132,4 +1160,50 @@ fun PullUpFilterCard(
             }
         }
     }
+}
+
+private fun utcDatePickerMillisToLocalStart(utcMillis: Long): Long {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+    return Calendar.getInstance().apply {
+        set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+        set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+        set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun utcDatePickerMillisToLocalEnd(utcMillis: Long): Long {
+    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+    return Calendar.getInstance().apply {
+        set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+        set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+        set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }.timeInMillis
+}
+
+private fun localStartOfDay(localMillis: Long): Long {
+    return Calendar.getInstance().apply {
+        timeInMillis = localMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun localEndOfDay(localMillis: Long): Long {
+    return Calendar.getInstance().apply {
+        timeInMillis = localMillis
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }.timeInMillis
 }

@@ -12,10 +12,12 @@ import com.solanki.myapplication.data.model.Transaction
 import com.solanki.myapplication.data.model.TransactionType
 import com.solanki.myapplication.data.model.Template
 import com.solanki.myapplication.domain.repository.PocketLedgerRepository
+import com.solanki.myapplication.util.DataUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.util.Calendar
+import java.math.BigDecimal
+import java.util.UUID
 import javax.inject.Inject
 
 sealed class CalculatorEvent {
@@ -49,6 +51,9 @@ class AddEditTransactionViewModel @Inject constructor(
     private val _category = mutableStateOf("Food")
     val category: State<String> = _category
 
+    private val _parentCategory = mutableStateOf<String?>("Food")
+    val parentCategory: State<String?> = _parentCategory
+
     private val _note = mutableStateOf(TextFieldValue(""))
     val note: State<TextFieldValue> = _note
 
@@ -70,23 +75,56 @@ class AddEditTransactionViewModel @Inject constructor(
     val suggestions: State<List<String>> = _suggestions
     
     private var historicalNotes: List<String> = emptyList()
+    private var hasInitialized = false
+    private var editingTransaction: Transaction? = null
+    private var editingTransferGroupId: String? = null
+
+    private fun formatEditableAmount(amount: Double): String {
+        val bd = BigDecimal.valueOf(amount).stripTrailingZeros()
+        return bd.toPlainString()
+    }
 
     init {
         viewModelScope.launch {
             repository.getAllAccounts().collect { accounts ->
                 _allAccounts.value = accounts
-                
-                if (transactionId != -1L && _selectedAccount.value == null) {
-                    repository.getTransactionById(transactionId)?.let { trans ->
-                        _amountStr.value = trans.amount.toString()
-                        _transactionType.value = trans.type
-                        _selectedAccount.value = accounts.find { it.id == trans.accountId }
-                        _category.value = trans.category
-                        _note.value = TextFieldValue(trans.notes)
-                        _date.value = trans.date
+
+                if (!hasInitialized) {
+                    hasInitialized = true
+                    if (transactionId != -1L) {
+                        repository.getTransactionById(transactionId)?.let { trans ->
+                            editingTransaction = trans
+                            editingTransferGroupId = trans.transferGroupId
+                            _amountStr.value = formatEditableAmount(trans.amount)
+                            _note.value = TextFieldValue(trans.notes)
+                            _date.value = trans.date
+                            _category.value = trans.category
+                            _parentCategory.value = trans.parentCategory ?: DataUtils.findMainCategory(trans.category)
+
+                            val groupId = trans.transferGroupId
+                            if (groupId != null) {
+                                val pair = repository.getTransactionsByTransferGroup(groupId)
+                                val outgoing = pair.find { it.type == TransactionType.EXPENSE } ?: trans
+                                val incoming = pair.find { it.type == TransactionType.INCOME }
+                                _transactionType.value = TransactionType.TRANSFER
+                                _selectedAccount.value = accounts.find { it.id == outgoing.accountId }
+                                _targetAccount.value = incoming?.let { inc -> accounts.find { it.id == inc.accountId } }
+                            } else {
+                                _transactionType.value = trans.type
+                                _selectedAccount.value = accounts.find { it.id == trans.accountId }
+                            }
+                        }
+                    } else {
+                        _selectedAccount.value = accounts.find { it.id == initialAccountId } ?: accounts.firstOrNull()
                     }
-                } else if (_selectedAccount.value == null) {
-                    _selectedAccount.value = accounts.find { it.id == initialAccountId } ?: accounts.firstOrNull()
+                } else {
+                    // Keep selected/target accounts aligned with updated account objects if edited
+                    _selectedAccount.value?.let { current ->
+                        _selectedAccount.value = accounts.find { it.id == current.id } ?: _selectedAccount.value
+                    }
+                    _targetAccount.value?.let { target ->
+                        _targetAccount.value = accounts.find { it.id == target.id } ?: _targetAccount.value
+                    }
                 }
             }
         }
@@ -109,8 +147,11 @@ class AddEditTransactionViewModel @Inject constructor(
 
     fun applyTemplate(template: Template) {
         _transactionType.value = template.type
-        template.amount?.let { _amountStr.value = it.toString() }
-        template.category?.let { _category.value = it }
+        template.amount?.let { _amountStr.value = formatEditableAmount(it) }
+        template.category?.let {
+            _category.value = it
+            _parentCategory.value = template.parentCategory ?: DataUtils.findMainCategory(it)
+        }
         template.note?.let { _note.value = TextFieldValue(it) }
         template.accountId?.let { id ->
             _allAccounts.value.find { it.id == id }?.let { _selectedAccount.value = it }
@@ -125,7 +166,8 @@ class AddEditTransactionViewModel @Inject constructor(
                 amount = _amountStr.value.toDoubleOrNull(),
                 category = _category.value,
                 note = _note.value.text,
-                accountId = _selectedAccount.value?.id
+                accountId = _selectedAccount.value?.id,
+                parentCategory = _parentCategory.value
             )
             repository.insertTemplate(template)
             _eventFlow.emit(UiEvent.ShowSnackbar("Template '$name' saved"))
@@ -169,8 +211,9 @@ class AddEditTransactionViewModel @Inject constructor(
         _targetAccount.value = account
     }
 
-    fun onCategoryChange(category: String) {
+    fun onCategoryChange(category: String, mainCategory: String? = null) {
         _category.value = category
+        _parentCategory.value = mainCategory ?: DataUtils.findMainCategory(category)
     }
 
     fun onNoteChange(note: TextFieldValue) {
@@ -222,52 +265,82 @@ class AddEditTransactionViewModel @Inject constructor(
 
     fun saveTransaction() {
         viewModelScope.launch {
-            val amount = _amountStr.value.toDoubleOrNull() ?: return@launch
-            if (amount == 0.0) {
-                _eventFlow.emit(UiEvent.ShowSnackbar("Amount cannot be zero"))
+            val amount = _amountStr.value.toDoubleOrNull()
+            if (amount == null || amount <= 0.0) {
+                _eventFlow.emit(UiEvent.ShowSnackbar("Amount must be greater than zero"))
                 return@launch
             }
-            
-            val currentAcc = _selectedAccount.value ?: return@launch
+
+            val currentAcc = _selectedAccount.value
+            if (currentAcc == null) {
+                _eventFlow.emit(UiEvent.ShowSnackbar("Please create or select an account first"))
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val createdAt = editingTransaction?.createdAt ?: now
 
             if (_transactionType.value == TransactionType.TRANSFER) {
+                if (_allAccounts.value.size < 2) {
+                    _eventFlow.emit(UiEvent.ShowSnackbar("You need at least 2 accounts for a transfer"))
+                    return@launch
+                }
                 val targetAcc = _targetAccount.value
                 if (targetAcc == null) {
                     _eventFlow.emit(UiEvent.ShowSnackbar("Please select a target account"))
                     return@launch
                 }
-                
-                repository.insertTransaction(
-                    Transaction(
-                        id = if (transactionId != -1L) transactionId else 0,
-                        accountId = currentAcc.id,
-                        type = TransactionType.EXPENSE,
-                        amount = amount,
-                        currency = currentAcc.currency,
-                        category = "Transfer",
-                        title = "Transfer",
-                        notes = _note.value.text,
-                        date = _date.value,
-                        time = System.currentTimeMillis()
-                    )
+                if (targetAcc.id == currentAcc.id) {
+                    _eventFlow.emit(UiEvent.ShowSnackbar("Source and target accounts cannot be the same"))
+                    return@launch
+                }
+
+                val groupId = editingTransferGroupId ?: UUID.randomUUID().toString()
+                // If converting an existing non-transfer transaction into a transfer, remove the old single row first
+                if (transactionId != -1L && editingTransferGroupId == null) {
+                    editingTransaction?.let { repository.deleteTransaction(it) }
+                }
+
+                val outgoing = Transaction(
+                    accountId = currentAcc.id,
+                    type = TransactionType.EXPENSE,
+                    amount = amount,
+                    currency = currentAcc.currency,
+                    category = "Transfer",
+                    title = "Transfer to ${targetAcc.name}",
+                    notes = _note.value.text,
+                    date = _date.value,
+                    time = _date.value,
+                    createdAt = createdAt,
+                    updatedAt = now,
+                    transferGroupId = groupId
                 )
-                repository.insertTransaction(
-                    Transaction(
-                        accountId = targetAcc.id,
-                        type = TransactionType.INCOME,
-                        amount = amount,
-                        currency = targetAcc.currency,
-                        category = "Transfer",
-                        title = "Transfer",
-                        notes = _note.value.text,
-                        date = _date.value,
-                        time = System.currentTimeMillis()
-                    )
+                val incoming = Transaction(
+                    accountId = targetAcc.id,
+                    type = TransactionType.INCOME,
+                    amount = amount,
+                    currency = targetAcc.currency,
+                    category = "Transfer",
+                    title = "Transfer from ${currentAcc.name}",
+                    notes = _note.value.text,
+                    date = _date.value,
+                    time = _date.value,
+                    createdAt = createdAt,
+                    updatedAt = now,
+                    transferGroupId = groupId
                 )
+                repository.saveTransferGroup(editingTransferGroupId, listOf(outgoing, incoming))
             } else {
+                // If switching an existing transfer back to INCOME/EXPENSE, remove the old transfer pair cleanly
+                val oldGroupId = editingTransferGroupId
+                if (oldGroupId != null) {
+                    editingTransaction?.let { repository.deleteTransaction(it) }
+                }
+
+                val resolvedParent = _parentCategory.value ?: DataUtils.findMainCategory(_category.value)
                 repository.insertTransaction(
                     Transaction(
-                        id = if (transactionId != -1L) transactionId else 0,
+                        id = if (transactionId != -1L && oldGroupId == null) transactionId else 0,
                         accountId = currentAcc.id,
                         type = _transactionType.value,
                         amount = amount,
@@ -276,7 +349,10 @@ class AddEditTransactionViewModel @Inject constructor(
                         title = _category.value,
                         notes = _note.value.text,
                         date = _date.value,
-                        time = System.currentTimeMillis()
+                        time = _date.value,
+                        createdAt = createdAt,
+                        updatedAt = now,
+                        parentCategory = resolvedParent
                     )
                 )
             }

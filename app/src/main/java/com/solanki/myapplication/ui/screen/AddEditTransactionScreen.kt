@@ -34,6 +34,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.solanki.myapplication.data.model.Account
 import com.solanki.myapplication.data.model.TransactionType
 import com.solanki.myapplication.data.model.Template
+import com.solanki.myapplication.ui.theme.heroElevatedColor
+import com.solanki.myapplication.ui.theme.heroGradientBrush
+import com.solanki.myapplication.ui.theme.heroSurfaceColor
 import com.solanki.myapplication.ui.viewmodel.AddEditTransactionViewModel
 import kotlinx.coroutines.flow.collectLatest
 import java.text.SimpleDateFormat
@@ -69,7 +72,11 @@ fun AddEditTransactionScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     
     var showTemplateCard by remember { mutableStateOf(false) }
-    val drawerOffset by animateDpAsState(targetValue = if (showTemplateCard) 0.dp else 300.dp)
+    val drawerOffset by animateDpAsState(targetValue = if (showTemplateCard) 0.dp else 300.dp, label = "TemplateDrawer")
+    val heroBg = heroSurfaceColor()
+    val heroCardBg = heroElevatedColor()
+    val heroBrush = heroGradientBrush()
+    val accountCurrency = normalizeCurrencySymbol(selectedAccount?.currency)
 
     LaunchedEffect(key1 = true) {
         viewModel.eventFlow.collectLatest { event ->
@@ -80,7 +87,11 @@ fun AddEditTransactionScreen(
         }
     }
 
-    if (suggestions.isNotEmpty()) {
+    if (showTemplateCard) {
+        BackHandler {
+            showTemplateCard = false
+        }
+    } else if (suggestions.isNotEmpty()) {
         BackHandler {
             viewModel.clearSuggestions()
         }
@@ -140,7 +151,13 @@ fun AddEditTransactionScreen(
     }
 
     if (showCategoryPicker) {
-        CategoryPickerDialog(onCategorySelected = { viewModel.onCategoryChange(it); showCategoryPicker = false }, onDismiss = { showCategoryPicker = false })
+        CategoryPickerDialog(
+            onCategorySelected = { category, mainCategory ->
+                viewModel.onCategoryChange(category, mainCategory)
+                showCategoryPicker = false
+            },
+            onDismiss = { showCategoryPicker = false }
+        )
     }
 
     if (showDeleteConfirm) {
@@ -152,7 +169,7 @@ fun AddEditTransactionScreen(
                 TextButton(onClick = { 
                     viewModel.deleteTransaction()
                     showDeleteConfirm = false
-                }) { Text("Delete", color = Color.Red) }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
@@ -181,7 +198,12 @@ fun AddEditTransactionScreen(
                             Icon(Icons.Default.Check, contentDescription = "Save")
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1E88E5), titleContentColor = Color.White, navigationIconContentColor = Color.White, actionIconContentColor = Color.White)
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = heroBg,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White,
+                        actionIconContentColor = Color.White
+                    )
                 )
             }
         ) { padding ->
@@ -189,7 +211,7 @@ fun AddEditTransactionScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .background(Color(0xFF1E88E5))
+                    .background(heroBrush)
             ) {
                 Column(
                     modifier = Modifier
@@ -236,8 +258,8 @@ fun AddEditTransactionScreen(
                             },
                             suffix = {
                                 Text(
-                                    "₹", 
-                                    color = Color.White.copy(alpha = 0.7f), 
+                                    accountCurrency,
+                                    color = Color.White.copy(alpha = 0.7f),
                                     fontSize = 20.sp,
                                     modifier = Modifier.padding(bottom = 8.dp)
                                 )
@@ -307,8 +329,8 @@ fun AddEditTransactionScreen(
                                             .fillMaxWidth()
                                             .padding(bottom = 8.dp)
                                             .heightIn(max = 200.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF1565C0),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = heroCardBg,
                                         shadowElevation = 8.dp,
                                         tonalElevation = 8.dp
                                     ) {
@@ -460,6 +482,17 @@ fun AddEditTransactionScreen(
             }
         }
 
+        // Scrim when template drawer is open
+        if (showTemplateCard) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable { showTemplateCard = false }
+                    .zIndex(1.5f)
+            )
+        }
+
         // Template Drawer Card
         Box(
             modifier = Modifier
@@ -468,7 +501,7 @@ fun AddEditTransactionScreen(
                 .offset(x = drawerOffset)
                 .align(Alignment.CenterEnd)
                 .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp))
-                .clickable(enabled = false) {} // Consume clicks
+                .clickable(enabled = showTemplateCard) {} // Consume clicks only when open
                 .padding(24.dp)
                 .zIndex(2f)
         ) {
@@ -505,9 +538,13 @@ fun AddEditTransactionScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(templates) { template ->
+                    items(templates, key = { it.id }) { template ->
+                        val templateCurrency = template.accountId?.let { id ->
+                            allAccounts.find { it.id == id }?.currency
+                        }
                         TemplateItem(
                             template = template,
+                            currencySymbol = normalizeCurrencySymbol(templateCurrency),
                             onClick = {
                                 viewModel.applyTemplate(template)
                                 showTemplateCard = false
@@ -522,7 +559,12 @@ fun AddEditTransactionScreen(
 }
 
 @Composable
-fun TemplateItem(template: Template, onClick: () -> Unit, onDelete: () -> Unit) {
+fun TemplateItem(
+    template: Template,
+    currencySymbol: String = "₹",
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
@@ -533,7 +575,7 @@ fun TemplateItem(template: Template, onClick: () -> Unit, onDelete: () -> Unit) 
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val (icon, color) = getCategoryIconAndColor(template.category ?: "Other")
+            val (icon, color) = getCategoryIconAndColor(template.category ?: "Other", template.parentCategory)
             Box(
                 modifier = Modifier.size(40.dp).clip(CircleShape).background(color),
                 contentAlignment = Alignment.Center
@@ -544,7 +586,7 @@ fun TemplateItem(template: Template, onClick: () -> Unit, onDelete: () -> Unit) 
             Column(modifier = Modifier.weight(1f)) {
                 Text(template.name, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 16.sp)
                 template.amount?.let { 
-                    Text("₹ ${formatCurrency(it)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Text(formatMoney(it, currencySymbol), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
             }
             IconButton(onClick = onDelete) {

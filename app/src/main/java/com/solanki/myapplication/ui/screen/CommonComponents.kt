@@ -13,8 +13,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,7 +39,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
@@ -60,8 +65,13 @@ import com.github.mikephil.charting.listener.OnChartValueSelectedListener
 import com.solanki.myapplication.data.model.Account
 import com.solanki.myapplication.data.model.Transaction
 import com.solanki.myapplication.data.model.TransactionType
+import com.solanki.myapplication.ui.theme.AppThemeStyle
 import com.solanki.myapplication.ui.theme.ExpenseRed
 import com.solanki.myapplication.ui.theme.IncomeGreen
+import com.solanki.myapplication.ui.theme.TransferBlue
+import com.solanki.myapplication.ui.theme.themedCardBorder
+import com.solanki.myapplication.ui.theme.themedCardColors
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
@@ -70,6 +80,14 @@ import java.util.*
 
 val indianLocale = Locale("en", "IN")
 
+fun normalizeCurrencySymbol(currency: String?): String {
+    val trimmed = currency?.trim().orEmpty()
+    return when {
+        trimmed.isEmpty() || trimmed.equals("INR", ignoreCase = true) -> "₹"
+        else -> trimmed
+    }
+}
+
 fun formatCurrency(amount: Double?): String {
     if (amount == null) return "0.00"
     val formatter = NumberFormat.getNumberInstance(indianLocale).apply {
@@ -77,6 +95,10 @@ fun formatCurrency(amount: Double?): String {
         maximumFractionDigits = 2
     }
     return formatter.format(amount)
+}
+
+fun formatMoney(amount: Double?, currency: String? = "₹"): String {
+    return "${normalizeCurrencySymbol(currency)} ${formatCurrency(amount)}"
 }
 
 class IndianAmountTransformation : VisualTransformation {
@@ -162,7 +184,9 @@ val  CATEGORY_DATA = listOf(
         SubcategoryInfo("Vegetables", Icons.Default.Grass),
         SubcategoryInfo("Fruits", Icons.Default.Kitchen),
         SubcategoryInfo("Bakery", Icons.Default.BakeryDining),
-        SubcategoryInfo("Meat", Icons.Default.KebabDining)
+        SubcategoryInfo("Meat", Icons.Default.KebabDining),
+        SubcategoryInfo("Staples & Spices", Icons.Default.RiceBowl),
+        SubcategoryInfo("Drinking Water", Icons.Default.LocalDrink)
     )),
     CategoryInfo("Shopping", Icons.Default.ShoppingBag, Color(0xFF2196F3), listOf(
         SubcategoryInfo("Clothing", Icons.Default.Checkroom),
@@ -178,7 +202,7 @@ val  CATEGORY_DATA = listOf(
         SubcategoryInfo("Money Sent", Icons.AutoMirrored.Filled.Send),
         SubcategoryInfo("Money Received", Icons.Default.Paid),
         SubcategoryInfo("MiddleMan", Icons.Default.SwapHoriz)
-        )),
+    )),
     CategoryInfo("Housing", Icons.Default.Home, Color(0xFFFF9800), listOf(
         SubcategoryInfo("Rent", Icons.Default.Key),
         SubcategoryInfo("Repair", Icons.Default.Build),
@@ -187,7 +211,64 @@ val  CATEGORY_DATA = listOf(
         SubcategoryInfo("Gas", Icons.Default.PropaneTank),
         SubcategoryInfo("Cleaning", Icons.Default.CleaningServices),
         SubcategoryInfo("Maintenance", Icons.Default.Handyman),
-        SubcategoryInfo("Furniture", Icons.Default.Chair)
+        SubcategoryInfo("Furniture", Icons.Default.Chair),
+        SubcategoryInfo("Society / HOA", Icons.Default.Apartment)
+    )),
+    CategoryInfo("Home Services", Icons.Default.HomeRepairService, Color(0xFFF59E0B), listOf(
+        SubcategoryInfo("Cook / Food Prep", Icons.Default.SoupKitchen),
+        SubcategoryInfo("Maid / Cleaning", Icons.Default.CleaningServices),
+        SubcategoryInfo("Laundry & Ironing", Icons.Default.LocalLaundryService),
+        SubcategoryInfo("Driver", Icons.Default.DirectionsCar),
+        SubcategoryInfo("Gardener", Icons.Default.Yard),
+        SubcategoryInfo("Security / Watchman", Icons.Default.Security),
+        SubcategoryInfo("Plumber / Electrician", Icons.Default.Plumbing),
+        SubcategoryInfo("Carpenter / Painter", Icons.Default.FormatPaint),
+        SubcategoryInfo("Appliance Repair", Icons.Default.Handyman),
+        SubcategoryInfo("Babysitter / Nanny", Icons.Default.ChildCare)
+    )),
+    CategoryInfo("Home Essentials", Icons.Default.Weekend, Color(0xFF8D6E63), listOf(
+        SubcategoryInfo("Kitchen & Utensils", Icons.Default.Kitchen),
+        SubcategoryInfo("Home Appliances", Icons.Default.Blender),
+        SubcategoryInfo("Bedding & Linen", Icons.Default.Bed),
+        SubcategoryInfo("Cleaning Supplies", Icons.Default.Sanitizer),
+        SubcategoryInfo("Hardware & Tools", Icons.Default.Build),
+        SubcategoryInfo("Plants & Garden", Icons.Default.LocalFlorist),
+        SubcategoryInfo("Storage & Organizers", Icons.Default.Inventory2)
+    )),
+    CategoryInfo("Family", Icons.Default.FamilyRestroom, Color(0xFF7C3AED), listOf(
+        SubcategoryInfo("Parents Support", Icons.Default.Elderly),
+        SubcategoryInfo("Spouse / Partner", Icons.Default.Favorite),
+        SubcategoryInfo("Kids & Childcare", Icons.Default.ChildFriendly),
+        SubcategoryInfo("Pocket Money", Icons.Default.AccountBalanceWallet),
+        SubcategoryInfo("Family Shopping", Icons.Default.ShoppingBag),
+        SubcategoryInfo("Family Outing", Icons.Default.Park),
+        SubcategoryInfo("Relatives & Guests", Icons.Default.Groups),
+        SubcategoryInfo("Pet Care", Icons.Default.Pets)
+    )),
+    CategoryInfo("Life Events", Icons.Default.Celebration, Color(0xFFEC4899), listOf(
+        SubcategoryInfo("Marriage", Icons.Default.Favorite),
+        SubcategoryInfo("Birthday Celebration", Icons.Default.Cake),
+        SubcategoryInfo("Anniversary Celebration", Icons.Default.Event),
+        SubcategoryInfo("Engagement", Icons.Default.Diamond),
+        SubcategoryInfo("Baby Shower / Naming", Icons.Default.ChildCare),
+        SubcategoryInfo("Housewarming", Icons.Default.Home),
+        SubcategoryInfo("Festivals", Icons.Default.Festival),
+        SubcategoryInfo("Graduation", Icons.Default.School),
+        SubcategoryInfo("Family Function", Icons.Default.Groups),
+        SubcategoryInfo("Farewell / Reunion", Icons.Default.Celebration)
+    )),
+    CategoryInfo("Personal Care", Icons.Default.Spa, Color(0xFFDB2777), listOf(
+        SubcategoryInfo("Salon & Haircut", Icons.Default.ContentCut),
+        SubcategoryInfo("Skincare & Cosmetics", Icons.Default.Face),
+        SubcategoryInfo("Spa & Wellness", Icons.Default.Spa),
+        SubcategoryInfo("Toiletries", Icons.Default.Sanitizer)
+    )),
+    CategoryInfo("Travel & Trips", Icons.Default.Luggage, Color(0xFF0284C7), listOf(
+        SubcategoryInfo("Hotel & Stay", Icons.Default.Hotel),
+        SubcategoryInfo("Tickets & Booking", Icons.Default.ConfirmationNumber),
+        SubcategoryInfo("Sightseeing & Tours", Icons.Default.Attractions),
+        SubcategoryInfo("Trip Dining", Icons.Default.Restaurant),
+        SubcategoryInfo("Souvenirs", Icons.Default.CardGiftcard)
     )),
     CategoryInfo("Transportation", Icons.Default.DirectionsBus, Color(0xFF607D8B), listOf(
         SubcategoryInfo("Cab", Icons.Default.LocalTaxi),
@@ -250,12 +331,16 @@ val  CATEGORY_DATA = listOf(
     CategoryInfo("Salary", Icons.Default.Payments, Color(0xFF4CAF50), listOf(
         SubcategoryInfo("Main Job", Icons.Default.Work),
         SubcategoryInfo("Freelance", Icons.Default.Computer),
-        SubcategoryInfo("Bonus", Icons.Default.Stars)
+        SubcategoryInfo("Bonus", Icons.Default.Stars),
+        SubcategoryInfo("Cashback & Refunds", Icons.Default.Replay),
+        SubcategoryInfo("Interest & Dividends", Icons.Default.Savings)
     )),
     CategoryInfo("Gift", Icons.Default.Redeem, Color(0xFFFF4081), listOf(
         SubcategoryInfo("Birthday", Icons.Default.Cake),
         SubcategoryInfo("Wedding", Icons.Default.Favorite),
-        SubcategoryInfo("Anniversary", Icons.Default.Event)
+        SubcategoryInfo("Anniversary", Icons.Default.Event),
+        SubcategoryInfo("Festival Gift", Icons.Default.CardGiftcard),
+        SubcategoryInfo("Return Gift", Icons.Default.Redeem)
     )),
     CategoryInfo("Charity", Icons.Default.VolunteerActivism, Color(0xFF03A9F9), listOf(
         SubcategoryInfo("Donation", Icons.Default.VolunteerActivism),
@@ -373,49 +458,59 @@ fun BalanceTrendCard(
     title: String,
     todayBalance: Double,
     trendData: List<Pair<Long, Double>>,
+    currencySymbol: String = "₹",
     onShowMoreClick: (() -> Unit)? = null
 ) {
     var selectedEntry by remember { mutableStateOf<Pair<Long, Double>?>(null) }
     var ticketX by remember { mutableStateOf(0f) }
     var ticketY by remember { mutableStateOf(0f) }
+    var chartSize by remember { mutableStateOf(IntSize.Zero) }
+    var tooltipSize by remember { mutableStateOf(IntSize.Zero) }
+    val minXRef = remember { longArrayOf(0L) }
     val density = LocalDensity.current
-    
+
     LaunchedEffect(trendData) {
         selectedEntry = null
     }
 
-    // Determine light/dark mode for dynamic coloring
-    val isLight = MaterialTheme.colorScheme.surface.toArgb().let { 
-        (it shr 16 and 0xFF) * 0.299 + (it shr 8 and 0xFF) * 0.587 + (it and 0xFF) * 0.114 > 128 
+    val isLight = MaterialTheme.colorScheme.surface.toArgb().let {
+        (it shr 16 and 0xFF) * 0.299 + (it shr 8 and 0xFF) * 0.587 + (it and 0xFF) * 0.114 > 128
     }
-    
+
     val primaryColor = MaterialTheme.colorScheme.primary
-    val lineColor = if (!isLight) Color(0xFF64B5F6) else primaryColor
-    val labelColor = if (isLight) Color.Black else Color.White
-    val gridColorInt = if (isLight) android.graphics.Color.LTGRAY else android.graphics.Color.DKGRAY
+    val lineColor = primaryColor
+    val labelColor = MaterialTheme.colorScheme.onSurface
+    val axisTextColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val gridColorInt = MaterialTheme.colorScheme.outlineVariant.toArgb()
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        border = themedCardBorder(),
+        colors = themedCardColors()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = labelColor)
             Spacer(modifier = Modifier.height(8.dp))
-            Text("Today", fontSize = 12.sp, color = Color.Gray)
+            Text("Today", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                "₹ ${formatCurrency(todayBalance)}",
-                style = MaterialTheme.typography.headlineSmall,
+                formatMoney(todayBalance, currencySymbol),
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = labelColor
             )
-            
+
             Spacer(modifier = Modifier.height(16.dp))
-            
+
             if (trendData.isNotEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .onSizeChanged { chartSize = it }
+                ) {
                     AndroidView(
                         factory = { context ->
                             LineChart(context).apply {
@@ -426,23 +521,24 @@ fun BalanceTrendCard(
                                 setPinchZoom(false)
                                 setDrawGridBackground(false)
                                 setNoDataText("Loading chart...")
-                                
+
                                 xAxis.apply {
                                     position = XAxis.XAxisPosition.BOTTOM
                                     setDrawGridLines(false)
                                     setDrawAxisLine(true)
-                                    textColor = if(isLight) android.graphics.Color.BLACK else android.graphics.Color.GRAY
+                                    textColor = axisTextColor
                                     valueFormatter = object : ValueFormatter() {
                                         private val sdf = SimpleDateFormat("dd MMM", Locale.getDefault())
                                         override fun getFormattedValue(value: Float): String {
-                                            return sdf.format(Date(value.toLong()))
+                                            val ts = minXRef[0] + value.toLong()
+                                            return sdf.format(Date(ts))
                                         }
                                     }
                                 }
                                 axisLeft.apply {
                                     setDrawGridLines(true)
                                     setDrawAxisLine(false)
-                                    textColor = if(isLight) android.graphics.Color.BLACK else android.graphics.Color.GRAY
+                                    textColor = axisTextColor
                                     gridColor = gridColorInt
                                     valueFormatter = object : ValueFormatter() {
                                         override fun getFormattedValue(value: Float): String {
@@ -455,11 +551,13 @@ fun BalanceTrendCard(
                                     }
                                 }
                                 axisRight.isEnabled = false
-                                
+
                                 setOnChartValueSelectedListener(object : OnChartValueSelectedListener {
                                     override fun onValueSelected(e: Entry?, h: Highlight?) {
                                         if (e != null && h != null) {
-                                            selectedEntry = e.x.toLong() to e.y.toDouble()
+                                            val exactTimestamp = (e.data as? Long) ?: (minXRef[0] + e.x.toLong())
+                                            val exactBalance = trendData.find { it.first == exactTimestamp }?.second ?: e.y.toDouble()
+                                            selectedEntry = exactTimestamp to exactBalance
                                             ticketX = h.xPx
                                             ticketY = h.yPx
                                         }
@@ -473,58 +571,70 @@ fun BalanceTrendCard(
                         },
                         modifier = Modifier.fillMaxSize(),
                         update = { lineChart ->
-                            // Sort entries by X value as required by LineChart
-                            val entries = trendData
-                                .map { Entry(it.first.toFloat(), it.second.toFloat()) }
-                                .sortedBy { it.x }
+                            val sorted = trendData.sortedBy { it.first }
+                            val baseMinX = sorted.first().first
+                            minXRef[0] = baseMinX
+
+                            // Offset X relative to baseMinX to preserve full Float precision on epoch timestamps
+                            val entries = sorted.map { (timestamp, balance) ->
+                                Entry((timestamp - baseMinX).toFloat(), balance.toFloat()).apply {
+                                    data = timestamp
+                                }
+                            }
 
                             val dataSet = LineDataSet(entries, "Balance").apply {
                                 color = lineColor.toArgb()
-                                setDrawCircles(false)
+                                setDrawCircles(entries.size == 1)
                                 setDrawCircleHole(false)
                                 setDrawValues(false)
                                 lineWidth = 2.5f
-                                mode = LineDataSet.Mode.CUBIC_BEZIER
+                                mode = if (entries.size >= 3) LineDataSet.Mode.HORIZONTAL_BEZIER else LineDataSet.Mode.LINEAR
                                 setDrawFilled(true)
                                 fillColor = lineColor.toArgb()
                                 fillAlpha = 35
-                                highLightColor = if(isLight) android.graphics.Color.BLACK else android.graphics.Color.LTGRAY
+                                highLightColor = if (isLight) android.graphics.Color.BLACK else android.graphics.Color.LTGRAY
                                 setDrawHorizontalHighlightIndicator(false)
                             }
-                            
-                            lineChart.xAxis.textColor = if(isLight) android.graphics.Color.BLACK else android.graphics.Color.GRAY
-                            lineChart.axisLeft.textColor = if(isLight) android.graphics.Color.BLACK else android.graphics.Color.GRAY
+
+                            lineChart.xAxis.textColor = axisTextColor
+                            lineChart.axisLeft.textColor = axisTextColor
                             lineChart.axisLeft.gridColor = gridColorInt
-                            
+
                             lineChart.data = LineData(dataSet)
                             lineChart.notifyDataSetChanged()
                             lineChart.invalidate()
                         }
                     )
 
-                    // Dynamic Selection Ticket/Card
                     if (selectedEntry != null) {
-                        val ticketXDp = with(density) { ticketX.toDp() }
-                        val ticketYDp = with(density) { ticketY.toDp() }
-                        
+                        val marginPx = with(density) { 4.dp.toPx() }
+                        val maxX = (chartSize.width - tooltipSize.width - marginPx).coerceAtLeast(marginPx)
+                        val maxY = (chartSize.height - tooltipSize.height - marginPx).coerceAtLeast(marginPx)
+                        val clampedX = (ticketX - tooltipSize.width / 2f).coerceIn(marginPx, maxX)
+                        val clampedY = (ticketY - tooltipSize.height - with(density) { 12.dp.toPx() }).coerceIn(marginPx, maxY)
+
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                             shape = RoundedCornerShape(8.dp),
                             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                             modifier = Modifier
-                                .offset(x = ticketXDp - 45.dp, y = ticketYDp - 65.dp)
+                                .onSizeChanged { tooltipSize = it }
+                                .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Text(
                                     text = SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(selectedEntry!!.first)),
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    text = "₹ ${formatCurrency(selectedEntry!!.second)}",
+                                    text = formatMoney(selectedEntry!!.second, currencySymbol),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
                         }
@@ -532,12 +642,12 @@ fun BalanceTrendCard(
                 }
             } else {
                 Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    Text("No trend data available", color = Color.Gray)
+                    Text("No trend data available", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
             if (onShowMoreClick != null) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 TextButton(
                     onClick = onShowMoreClick,
@@ -571,13 +681,13 @@ fun TransactionItem(
             .padding(vertical = 12.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        val (icon, color) = getCategoryIconAndColor(transaction.category)
+        val (icon, color) = getCategoryIconAndColor(transaction.category, transaction.parentCategory)
         Box(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(color)
-                .then(if (onCategoryClick != null) Modifier.clickable { onCategoryClick() } else Modifier),
+                .then(if (onCategoryClick != null && transaction.category != "Transfer" && transaction.transferGroupId == null) Modifier.clickable { onCategoryClick() } else Modifier),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -591,8 +701,13 @@ fun TransactionItem(
         Spacer(modifier = Modifier.width(16.dp))
         
         Column(modifier = Modifier.weight(1f)) {
+            val displayTitle = if (transaction.category == "Transfer" && transaction.title.isNotBlank()) {
+                transaction.title
+            } else {
+                transaction.category
+            }
             Text(
-                text = transaction.category,
+                text = displayTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -610,7 +725,7 @@ fun TransactionItem(
             Text(
                 text = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(transaction.date)),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!accountName.isNullOrEmpty()) {
                 Text(
@@ -626,7 +741,7 @@ fun TransactionItem(
             val amountColor = if (transaction.type == TransactionType.INCOME) IncomeGreen else ExpenseRed
             val prefix = if (transaction.type == TransactionType.INCOME) "+" else "-"
             Text(
-                text = "$prefix ₹ ${formatCurrency(transaction.amount)}",
+                text = "$prefix ${formatMoney(transaction.amount, transaction.currency)}",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
                 color = amountColor
@@ -636,8 +751,23 @@ fun TransactionItem(
 }
 
 @Composable
-fun getCategoryIconAndColor(category: String): Pair<ImageVector, Color> {
+fun getCategoryIconAndColor(category: String, parentCategory: String? = null): Pair<ImageVector, Color> {
     val cat = category.trim()
+    if (cat.equals("Transfer", ignoreCase = true)) {
+        return Icons.Default.SwapHoriz to TransferBlue
+    }
+    if (!parentCategory.isNullOrBlank()) {
+        val parentInfo = CATEGORY_DATA.find { it.name.equals(parentCategory.trim(), ignoreCase = true) }
+        if (parentInfo != null) {
+            if (parentInfo.name.equals(cat, ignoreCase = true)) {
+                return parentInfo.icon to parentInfo.color
+            }
+            val subMatch = parentInfo.subcategories.find { it.name.equals(cat, ignoreCase = true) }
+            if (subMatch != null) {
+                return (subMatch.icon ?: parentInfo.icon) to parentInfo.color
+            }
+        }
+    }
     for (categoryInfo in CATEGORY_DATA) {
         if (categoryInfo.name.equals(cat, ignoreCase = true)) {
             return categoryInfo.icon to categoryInfo.color
@@ -653,7 +783,7 @@ fun getCategoryIconAndColor(category: String): Pair<ImageVector, Color> {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryPickerDialog(
-    onCategorySelected: (String) -> Unit,
+    onCategorySelected: (category: String, parentCategory: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -731,9 +861,12 @@ fun CategoryPickerDialog(
                                 }
                             }
 
-                            items(filteredResults) { (name, info, icon) ->
+                            items(filteredResults, key = { (name, info, _) -> "${info.name}_$name" }) { (name, info, icon) ->
                                 ListItem(
                                     headlineContent = { Text(name) },
+                                    supportingContent = if (name != info.name) {
+                                        { Text(info.name, style = MaterialTheme.typography.labelSmall) }
+                                    } else null,
                                     leadingContent = {
                                         Box(
                                             modifier = Modifier.size(36.dp).clip(CircleShape).background(info.color),
@@ -742,13 +875,13 @@ fun CategoryPickerDialog(
                                             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                         }
                                     },
-                                    modifier = Modifier.clickable { onCategorySelected(name) }
+                                    modifier = Modifier.clickable { onCategorySelected(name, info.name) }
                                 )
                                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         } else if (currentCategory == null) {
                             // Main Categories View
-                            items(CATEGORY_DATA) { category ->
+                            items(CATEGORY_DATA, key = { it.name }) { category ->
                                 val hasSubcategories = category.subcategories.isNotEmpty()
                                 ListItem(
                                     headlineContent = { Text(category.name, fontWeight = FontWeight.Bold) },
@@ -769,7 +902,7 @@ fun CategoryPickerDialog(
                                         if (hasSubcategories) {
                                             selectedCategory = category
                                         } else {
-                                            onCategorySelected(category.name)
+                                            onCategorySelected(category.name, category.name)
                                         }
                                     }
                                 )
@@ -789,11 +922,11 @@ fun CategoryPickerDialog(
                                         }
                                     },
                                     supportingContent = { Text("Main Category", fontSize = 12.sp) },
-                                    modifier = Modifier.clickable { onCategorySelected(currentCategory.name) }
+                                    modifier = Modifier.clickable { onCategorySelected(currentCategory.name, currentCategory.name) }
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
                             }
-                            items(currentCategory.subcategories) { sub ->
+                            items(currentCategory.subcategories, key = { "${currentCategory.name}_${it.name}" }) { sub ->
                                 ListItem(
                                     headlineContent = { Text(sub.name) },
                                     leadingContent = {
@@ -804,7 +937,7 @@ fun CategoryPickerDialog(
                                             Icon(sub.icon ?: currentCategory.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                         }
                                     },
-                                    modifier = Modifier.clickable { onCategorySelected(sub.name) }
+                                    modifier = Modifier.clickable { onCategorySelected(sub.name, currentCategory.name) }
                                 )
                                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                             }
@@ -817,6 +950,164 @@ fun CategoryPickerDialog(
                     modifier = Modifier.align(Alignment.End)
                 ) {
                     Text("Cancel")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ThemePickerDialog(
+    currentStyle: AppThemeStyle,
+    isDarkMode: Boolean,
+    isAutoShuffle: Boolean,
+    onSelectStyle: (AppThemeStyle) -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onToggleAutoShuffle: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            border = themedCardBorder(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Appearance", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Choose a theme or auto-shuffle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onToggleDarkMode) {
+                        Icon(
+                            imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = "Toggle Dark Mode",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoShuffle(!isAutoShuffle) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Dynamic Random Theme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Switches on launch every 3–15 days",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isAutoShuffle,
+                            onCheckedChange = onToggleAutoShuffle
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppThemeStyle.entries.forEach { style ->
+                        val selected = style == currentStyle
+                        Surface(
+                            onClick = { onSelectStyle(style) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = if (selected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(style.previewPrimary)
+                                        .border(2.dp, style.previewAccent, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (style.isGlass) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = style.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = style.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text("Done")
                 }
             }
         }

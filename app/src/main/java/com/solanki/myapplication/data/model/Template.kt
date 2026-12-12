@@ -13,5 +13,6 @@ data class Template(
     val category: String?,
     val note: String?,
     val accountId: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val parentCategory: String? = null
 )

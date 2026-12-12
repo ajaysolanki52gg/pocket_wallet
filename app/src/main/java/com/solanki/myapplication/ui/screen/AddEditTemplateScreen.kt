@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.solanki.myapplication.data.model.TransactionType
+import com.solanki.myapplication.ui.theme.heroGradientBrush
+import com.solanki.myapplication.ui.theme.heroSurfaceColor
 import com.solanki.myapplication.ui.viewmodel.AddEditTemplateViewModel
 import kotlinx.coroutines.flow.collectLatest
 
@@ -45,6 +47,9 @@ fun AddEditTemplateScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showAccountPicker by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
+    val heroBg = heroSurfaceColor()
+    val heroBrush = heroGradientBrush()
+    val accountCurrency = normalizeCurrencySymbol(selectedAccount?.currency)
 
     LaunchedEffect(key1 = true) {
         viewModel.eventFlow.collectLatest { event ->
@@ -60,14 +65,20 @@ fun AddEditTemplateScreen(
     }
 
     if (showCategoryPicker) {
-        CategoryPickerDialog(onCategorySelected = { viewModel.onCategoryChange(it); showCategoryPicker = false }, onDismiss = { showCategoryPicker = false })
+        CategoryPickerDialog(
+            onCategorySelected = { category, mainCategory ->
+                viewModel.onCategoryChange(category, mainCategory)
+                showCategoryPicker = false
+            },
+            onDismiss = { showCategoryPicker = false }
+        )
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("New Template") },
+                title = { Text(if (templateId == -1L) "New Template" else "Edit Template") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -79,9 +90,9 @@ fun AddEditTemplateScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF1E88E5), 
-                    titleContentColor = Color.White, 
-                    navigationIconContentColor = Color.White, 
+                    containerColor = heroBg,
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
                     actionIconContentColor = Color.White
                 )
             )
@@ -91,7 +102,7 @@ fun AddEditTemplateScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(Color(0xFF1E88E5))
+                .background(heroBrush)
                 .verticalScroll(rememberScrollState())
         ) {
             // Template Name
@@ -142,7 +153,7 @@ fun AddEditTemplateScreen(
                     placeholder = { 
                         Text("0", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End, color = Color.White.copy(alpha = 0.5f), fontSize = 32.sp) 
                     },
-                    suffix = { Text("₹", color = Color.White.copy(alpha = 0.7f), fontSize = 18.sp) },
+                    suffix = { Text(accountCurrency, color = Color.White.copy(alpha = 0.7f), fontSize = 18.sp) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,

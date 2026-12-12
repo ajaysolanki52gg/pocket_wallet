@@ -13,6 +13,7 @@ import com.solanki.myapplication.data.model.TransactionType
 import com.solanki.myapplication.domain.model.AccountWithBalance
 import com.solanki.myapplication.domain.repository.PocketLedgerRepository
 import com.solanki.myapplication.ui.screen.CATEGORY_DATA
+import com.solanki.myapplication.ui.theme.AppThemeStyle
 import com.solanki.myapplication.ui.theme.BankColors
 import com.solanki.myapplication.util.DataUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -39,9 +40,19 @@ class HomeViewModel @Inject constructor(
     private val _isDarkMode = MutableStateFlow(prefs.getBoolean("is_dark_mode", false))
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
 
+    private val _themeStyle = MutableStateFlow(
+        AppThemeStyle.fromId(prefs.getString("app_theme_style", AppThemeStyle.EMERALD.id))
+    )
+    val themeStyle: StateFlow<AppThemeStyle> = _themeStyle.asStateFlow()
+
+    private val _isAutoThemeShuffle = MutableStateFlow(prefs.getBoolean("auto_theme_shuffle", true))
+    val isAutoThemeShuffle: StateFlow<Boolean> = _isAutoThemeShuffle.asStateFlow()
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPrefs, key ->
-        if (key == "is_dark_mode") {
-            _isDarkMode.value = sharedPrefs.getBoolean(key, false)
+        when (key) {
+            "is_dark_mode" -> _isDarkMode.value = sharedPrefs.getBoolean(key, false)
+            "app_theme_style" -> _themeStyle.value = AppThemeStyle.fromId(sharedPrefs.getString(key, AppThemeStyle.EMERALD.id))
+            "auto_theme_shuffle" -> _isAutoThemeShuffle.value = sharedPrefs.getBoolean(key, true)
         }
     }
 
@@ -68,7 +79,7 @@ class HomeViewModel @Inject constructor(
             repository.getBalanceTrendFlow(
                 accountIds = ids.toList(),
                 since = TimeFilter.LAST_30_DAYS.getStartTime(),
-                until = System.currentTimeMillis()
+                until = Long.MAX_VALUE
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -116,6 +127,27 @@ class HomeViewModel @Inject constructor(
         prefs.edit().putBoolean("is_dark_mode", newValue).apply()
     }
 
+    fun setThemeStyle(style: AppThemeStyle) {
+        _themeStyle.value = style
+        _isAutoThemeShuffle.value = false
+        prefs.edit()
+            .putString("app_theme_style", style.id)
+            .putBoolean("auto_theme_shuffle", false)
+            .remove("next_theme_switch_at")
+            .apply()
+    }
+
+    fun setAutoThemeShuffle(enabled: Boolean) {
+        _isAutoThemeShuffle.value = enabled
+        val editor = prefs.edit().putBoolean("auto_theme_shuffle", enabled)
+        if (enabled) {
+            editor.putLong("next_theme_switch_at", System.currentTimeMillis() + ThemeScheduleHelper.nextSwitchDelayMillis())
+        } else {
+            editor.remove("next_theme_switch_at")
+        }
+        editor.apply()
+    }
+
     fun selectAllAccounts() {
         _selectedAccountIds.value = emptySet()
         saveSelectedAccounts(emptySet())
@@ -143,10 +175,24 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun updateTransactionCategory(transaction: Transaction, newCategory: String) {
+    fun updateTransactionCategory(
+        transaction: Transaction,
+        newCategory: String,
+        parentCategory: String? = null
+    ) {
         viewModelScope.launch {
-            repository.insertTransaction(transaction.copy(category = newCategory, updatedAt = System.currentTimeMillis()))
+            repository.insertTransaction(
+                transaction.copy(
+                    category = newCategory,
+                    parentCategory = parentCategory ?: DataUtils.findMainCategory(newCategory),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
         }
+    }
+
+    suspend fun getTransactionsForCsvExport(): List<Transaction> {
+        return repository.getTransactionsSnapshot(_selectedAccountIds.value.toList())
     }
 
     fun updateAccountOrder(reorderedList: List<AccountWithBalance>) {

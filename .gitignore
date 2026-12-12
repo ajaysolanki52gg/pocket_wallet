@@ -1,21 +1,32 @@
-# Gradle
+# Gradle & Kotlin
 .gradle/
+.kotlin/
+.tmp/
 build/
+caches/
+daemon/
+kotlin-profile/
+native/
+wrapper/
+android/
 
-# Local configuration
+# Local configuration & secrets
 local.properties
-
-# Log files
-*.log
-
-# Android Studio
-.idea/
-*.iml
+KeyStore-config.txt
 
 # Build outputs
 *.apk
 *.aab
 output-metadata.json
+app/release/
+sample_data/*.db
+
+# Android Studio
+.idea/
+*.iml
+
+# Log files
+*.log
 
 # Native build
 .externalNativeBuild/
